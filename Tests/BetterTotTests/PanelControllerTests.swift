@@ -245,15 +245,13 @@ final class PanelControllerTests: XCTestCase {
         controller.toggle(reason: .statusItemToggle)
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(statusItem.button?.state, .on)
-        XCTAssertNotNil(statusItem.button?.layer?.backgroundColor)
-        XCTAssertTrue(
-            (statusItem.button?.cell as? NSButtonCell)?
-                .showsStateBy.contains(.changeBackgroundCellMask) == true
-        )
+        XCTAssertTrue((statusItem.button?.cell as? NSButtonCell)?.isHighlighted == true)
+        XCTAssertNil(statusItem.button?.layer?.backgroundColor)
 
         controller.toggle(reason: .statusItemToggle)
         XCTAssertFalse(panel.isVisible)
         XCTAssertEqual(statusItem.button?.state, .off)
+        XCTAssertFalse((statusItem.button?.cell as? NSButtonCell)?.isHighlighted == true)
         XCTAssertNil(statusItem.button?.layer?.backgroundColor)
 
         controller.show()
@@ -391,7 +389,7 @@ final class PanelControllerTests: XCTestCase {
             return image
         }
         let renderedDots = Set(images.compactMap(\.tiffRepresentation))
-        XCTAssertEqual(renderedDots.count, 2, "selected and unselected dots use fill and ring symbols")
+        XCTAssertEqual(renderedDots.count, WorkspaceMetadata.padCount)
         let colors = Set(buttons.compactMap { button in
             button.contentTintColor?
                 .usingColorSpace(.deviceRGB)?
@@ -504,11 +502,11 @@ final class PanelControllerTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
     }
 
-    func testFooterProvidesListControlsCountsAndSaveSpinner() async throws {
+    func testFooterProvidesAskListControlsAndSaveSpinner() async throws {
         let bullets = try panelButton(identifier: "panel-bulleted-list")
         let numbers = try panelButton(identifier: "panel-numbered-list")
         let checkboxes = try panelButton(identifier: "panel-checkbox-list")
-        let counts = try panelLabel(identifier: "panel-counts")
+        let ask = try panelButton(identifier: "panel-command-bar")
         let saveStatus = try XCTUnwrap(
             descendants(of: panel.contentView, as: NSView.self).first {
                 $0.identifier?.rawValue == "panel-save-status"
@@ -523,11 +521,10 @@ final class PanelControllerTests: XCTestCase {
         XCTAssertEqual(bullets.toolTip, "Bulleted list")
         XCTAssertEqual(numbers.toolTip, "Numbered list")
         XCTAssertEqual(checkboxes.toolTip, "Checkbox list")
-        XCTAssertEqual(counts.stringValue, "0 lines · 0 words · 0 chars")
         XCTAssertEqual(saveStatus.accessibilityValue() as? String, "Saved")
         XCTAssertTrue(spinner.isHidden)
-        let footer = try XCTUnwrap(counts.superview as? NSStackView)
-        XCTAssertTrue(footer.arrangedSubviews.first === counts)
+        let footer = try XCTUnwrap(ask.superview as? NSStackView)
+        XCTAssertTrue(footer.arrangedSubviews.first === ask)
         let trailingButtons = Array(footer.arrangedSubviews.suffix(4))
         XCTAssertTrue(trailingButtons[0] === bullets)
         XCTAssertTrue(trailingButtons[1] === numbers)
@@ -537,7 +534,6 @@ final class PanelControllerTests: XCTestCase {
 
         controller.applyToCurrentPad("one two\nthree", replacing: true)
 
-        XCTAssertEqual(counts.stringValue, "2 lines · 3 words · 13 chars")
         XCTAssertEqual(saveStatus.accessibilityValue() as? String, "Saving…")
         XCTAssertFalse(spinner.isHidden)
 
@@ -546,48 +542,27 @@ final class PanelControllerTests: XCTestCase {
         XCTAssertTrue(spinner.isHidden)
     }
 
-    func testPanelUsesBlurredPopoverSurfaceWithoutWindowShadow() throws {
-        let surface = try XCTUnwrap(panel.contentView as? NSVisualEffectView)
-        let stacks = descendants(of: panel.contentView, as: NSStackView.self)
-        let header = try XCTUnwrap(stacks.first {
-            $0.identifier?.rawValue == "panel-header"
-        })
-        let footer = try XCTUnwrap(stacks.first {
-            $0.identifier?.rawValue == "panel-footer"
-        })
-        XCTAssertEqual(surface.material, .popover)
-        XCTAssertEqual(surface.blendingMode, .behindWindow)
-        XCTAssertEqual(surface.state, .active)
-        surface.appearance = NSAppearance(named: .darkAqua)
-        surface.viewDidChangeEffectiveAppearance()
-        XCTAssertNil(surface.layer?.backgroundColor)
-        XCTAssertTrue(surface.layer?.masksToBounds == true)
-        XCTAssertFalse(panel.hasShadow)
-        XCTAssertEqual(header.frame.height, 36)
-        XCTAssertNotNil(header.layer?.backgroundColor)
-        XCTAssertNotNil(footer.layer?.backgroundColor)
+    func testPanelUsesNativeGlassSurfaceWithShadow() throws {
+        let surface = try XCTUnwrap(panel.contentView?.subviews.first)
+        #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                let glass = try XCTUnwrap(surface as? NSGlassEffectView)
+                XCTAssertEqual(glass.cornerRadius, PanelContentView.cornerRadius)
+                XCTAssertNil(glass.tintColor)
+            } else {
+                XCTAssertEqual((surface as? NSVisualEffectView)?.material, .popover)
+            }
+        #else
+            XCTAssertEqual((surface as? NSVisualEffectView)?.material, .popover)
+        #endif
+        XCTAssertTrue(panel.hasShadow)
+        XCTAssertEqual(panel.contentView?.layer?.cornerRadius, PanelContentView.cornerRadius)
+        XCTAssertEqual(panel.contentView?.layer?.masksToBounds, true, "clips the square shadow")
+        XCTAssertFalse(panel.isOpaque)
+        XCTAssertEqual(surface.frame, panel.contentView?.bounds)
     }
 
-    func testLightModeUsesCoolGlassAndReadablePadAccents() throws {
-        let surface = try XCTUnwrap(panel.contentView as? NSVisualEffectView)
-        let stacks = descendants(of: panel.contentView, as: NSStackView.self)
-        let header = try XCTUnwrap(stacks.first {
-            $0.identifier?.rawValue == "panel-header"
-        })
-        let footer = try XCTUnwrap(stacks.first {
-            $0.identifier?.rawValue == "panel-footer"
-        })
-
-        surface.appearance = NSAppearance(named: .aqua)
-        surface.viewDidChangeEffectiveAppearance()
-
-        let surfaceColor = try XCTUnwrap(sRGBColor(from: surface.layer?.backgroundColor))
-        let headerColor = try XCTUnwrap(sRGBColor(from: header.layer?.backgroundColor))
-        let footerColor = try XCTUnwrap(sRGBColor(from: footer.layer?.backgroundColor))
-        XCTAssertGreaterThan(surfaceColor.blueComponent, surfaceColor.redComponent)
-        XCTAssertGreaterThan(headerColor.blueComponent, headerColor.redComponent)
-        XCTAssertEqual(headerColor, footerColor)
-
+    func testPadAccentsStayReadableInLightMode() throws {
         let aqua = try XCTUnwrap(NSAppearance(named: .aqua))
         for identifier in PadColorIdentifier.allCases {
             let color = try XCTUnwrap(resolvedColor(identifier.color, in: aqua))
@@ -896,6 +871,200 @@ final class PanelControllerTests: XCTestCase {
         XCTAssertEqual(restoredController.textView.selectedRange(), NSRange(location: 3, length: 0))
     }
 
+    // MARK: - Command bar
+
+    func testCommandBarOpensNotesRunsActionsAndCloses() throws {
+        let (bar, barPanel) = try makeBarController(nil)
+        bar.applyToCurrentPad("first", replacing: true)
+        bar.selectPad(at: 2)
+        bar.applyToCurrentPad("alpha\nfind me here", replacing: true)
+        bar.selectPad(at: 0)
+
+        let commandK = keyEvent(keyCode: 40, characters: "k", modifiers: .command)
+        XCTAssertTrue(barPanel.performKeyEquivalent(with: commandK))
+        let view = try XCTUnwrap(barPanel.contentView as? PanelContentView)
+        XCTAssertNotNil(view.commandBar)
+        XCTAssertTrue(barPanel.performKeyEquivalent(with: commandK))
+        XCTAssertNil(view.commandBar)
+        XCTAssertTrue(barPanel.firstResponder === bar.textView)
+
+        bar.toggleCommandBar()
+        let model = try XCTUnwrap(bar.commandBar)
+        model.query = "find me"
+        XCTAssertEqual(model.items.map(\.title), ["Scratchpad 3"])
+        XCTAssertEqual(model.items.first?.subtitle, "find me here")
+        XCTAssertEqual(model.selection, 0, "without a model, Return runs the first match")
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: [])))
+        XCTAssertEqual(bar.currentPadPosition, 2)
+        XCTAssertEqual(bar.textView.selectedRange(), NSRange(location: 6, length: 7))
+        XCTAssertNil(view.commandBar)
+
+        bar.toggleCommandBar()
+        XCTAssertTrue(try XCTUnwrap(bar.commandBar).handle(keyEvent(keyCode: 53, modifiers: [])))
+        XCTAssertNil(bar.commandBar)
+    }
+
+    func testCommandBarTakesTypingAsSoonAsItOpens() async throws {
+        let (bar, barPanel) = try makeBarController(nil)
+        bar.show()
+        defer { bar.dismiss(reason: .explicitClose) }
+        bar.toggleCommandBar()
+        let model = try XCTUnwrap(bar.commandBar)
+        try await waitUntil {
+            barPanel.firstResponder is NSTextView && barPanel.firstResponder !== bar.textView
+        }
+        (barPanel.firstResponder as? NSTextView)?.insertText(
+            "pin",
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        try await waitUntil { model.query == "pin" }
+        XCTAssertEqual(model.items.map(\.title), ["Pin Panel"])
+        XCTAssertEqual(bar.currentSourceText, "", "typing must not reach the note")
+
+        barPanel.sendEvent(keyEvent(keyCode: 36, modifiers: []))
+        XCTAssertNil(bar.commandBar)
+        XCTAssertTrue(barPanel.firstResponder === bar.textView)
+    }
+
+    func testReturnAsksUnlessAMatchIsHighlighted() throws {
+        let assistant = AssistantStub(answers: ["ok"])
+        let (bar, _) = try makeBarController(assistant)
+        bar.toggleCommandBar()
+        let model = try XCTUnwrap(bar.commandBar)
+        XCTAssertTrue(model.items.isEmpty, "the box starts as one line")
+
+        model.query = "e"
+        XCTAssertEqual(model.items.count, CommandBarModel.maximumMatches)
+        model.query = "list"
+        XCTAssertEqual(model.items.map(\.title), ["Bulleted List", "Numbered List", "Checklist"])
+        XCTAssertNil(model.selection)
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 125, modifiers: [])))
+        XCTAssertEqual(model.selection, 0)
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 126, modifiers: [])))
+        XCTAssertNil(model.selection)
+        XCTAssertFalse(model.handle(keyEvent(keyCode: 0, characters: "a", modifiers: [])))
+        XCTAssertFalse(model.handle(keyEvent(keyCode: 8, characters: "c", modifiers: .command)))
+
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: [])))
+        XCTAssertNotNil(model.answer)
+        XCTAssertTrue(model.items.isEmpty, "matches make room for the answer")
+    }
+
+    func testAskAnswersAboutThisNoteAndAddsTheAnswerWithUndo() async throws {
+        let assistant = AssistantStub(answers: ["Buy", "Buy **milk**"])
+        let (bar, _) = try makeBarController(assistant)
+        bar.applyToCurrentPad("Shopping: milk", replacing: true)
+        bar.undoManager(for: bar.textView)?.removeAllActions()
+        bar.toggleCommandBar()
+        let model = try XCTUnwrap(bar.commandBar)
+
+        model.query = "What do I need?"
+        XCTAssertEqual(model.scopeTitle, "This Note")
+        model.submit()
+        try await waitUntil { model.answer?.isReady == true }
+        XCTAssertEqual(model.answer?.text, "Buy **milk**")
+        XCTAssertEqual(assistant.requests.map(\.request), ["What do I need?"])
+        XCTAssertEqual(
+            assistant.requests.map(\.notes),
+            [[AssistantNote(title: "Scratchpad 1", text: "Shopping: milk")]]
+        )
+
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: [])))
+        XCTAssertEqual(bar.currentSourceText, "Shopping: milk\nBuy **milk**")
+        XCTAssertNil(bar.commandBar)
+        bar.undoManager(for: bar.textView)?.undo()
+        XCTAssertEqual(bar.currentSourceText, "Shopping: milk")
+    }
+
+    func testAskCanUseAllNotesOrOnlyTheSelection() async throws {
+        let assistant = AssistantStub(answers: ["ok"])
+        let (bar, _) = try makeBarController(assistant)
+        bar.applyToCurrentPad("keep private, share this", replacing: true)
+        bar.selectPad(at: 3)
+        bar.applyToCurrentPad("other note", replacing: true)
+        bar.selectPad(at: 0)
+        bar.textView.setSelectedRange(NSRange(location: 14, length: 10))
+        bar.toggleCommandBar()
+        let model = try XCTUnwrap(bar.commandBar)
+
+        model.query = "Shorten it please"
+        XCTAssertEqual(model.scopeTitle, "Selection")
+        model.submit()
+        try await waitUntil { model.answer?.isReady == true }
+        XCTAssertEqual(assistant.requests.last?.notes.map(\.text), ["share this"])
+
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 48, modifiers: [])))
+        XCTAssertEqual(model.scopeTitle, "All Notes")
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 48, modifiers: [])))
+        XCTAssertEqual(model.scopeTitle, "Selection")
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: .command)))
+        try await waitUntil { model.answer?.isReady == true && assistant.requests.count == 2 }
+        XCTAssertEqual(
+            assistant.requests.last?.notes,
+            [
+                AssistantNote(title: "Scratchpad 1", text: "keep private, share this"),
+                AssistantNote(title: "Scratchpad 4", text: "other note"),
+            ]
+        )
+
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 53, modifiers: [])))
+        XCTAssertNil(model.answer, "Escape goes back to the question first")
+        XCTAssertNotNil(bar.commandBar)
+        bar.selectPad(at: 1)
+        XCTAssertNil(bar.commandBar)
+    }
+
+    func testAskReportsErrorsAndUnavailableModels() async throws {
+        let failing = AssistantStub(answers: ["partial"], error: NoteAssistantError.tooLong)
+        let (bar, _) = try makeBarController(failing)
+        bar.toggleCommandBar()
+        let model = try XCTUnwrap(bar.commandBar)
+        model.query = "Summarize this"
+        model.ask()
+        try await waitUntil { model.answer?.isRunning == false }
+        XCTAssertEqual(model.answer?.text, "")
+        XCTAssertEqual(model.answer?.status, NoteAssistantError.tooLong.errorDescription)
+
+        let off = AssistantStub(answers: [], unavailableReason: "Turn on Apple Intelligence")
+        let (offBar, _) = try makeBarController(off)
+        offBar.toggleCommandBar()
+        let offModel = try XCTUnwrap(offBar.commandBar)
+        offModel.query = "Summarize this"
+        offModel.ask()
+        XCTAssertEqual(offModel.answer?.status, "Turn on Apple Intelligence")
+        XCTAssertTrue(off.requests.isEmpty)
+    }
+
+    func testLongNotesSplitIntoPartsWithoutLosingText() {
+        let lines = (0..<300).map { "line \($0)" }.joined(separator: "\n")
+        let note = AssistantNote(title: "Log", text: lines + "\n\n" + String(repeating: "x", count: 250))
+        let parts = note.parts(limit: 100)
+        XCTAssertTrue(parts.allSatisfy { $0.text.count <= 100 && $0.title == "Log" })
+        XCTAssertEqual(
+            parts.map(\.text).joined().filter { $0 != "\n" },
+            note.text.filter { $0 != "\n" }
+        )
+    }
+
+    private func makeBarController(
+        _ assistant: (any NoteAssistant)?
+    ) throws -> (PanelController, ScratchpadPanel) {
+        let controller = PanelController(
+            statusItem: statusItem,
+            store: store,
+            snapshot: snapshot,
+            assistant: assistant
+        )
+        return (controller, try XCTUnwrap(controller.textView.window as? ScratchpadPanel))
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(condition(), "timed out")
+    }
+
     func testPanelUsesInjectedEditorDefaults() async throws {
         let suiteName = "bettertot-panel-defaults-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -904,7 +1073,6 @@ final class PanelControllerTests: XCTestCase {
         defaults.set(false, forKey: SettingsKeys.spellChecking)
         defaults.set(true, forKey: SettingsKeys.smartQuotes)
         defaults.set(true, forKey: SettingsKeys.smartDashes)
-        defaults.set(false, forKey: SettingsKeys.showStatistics)
         defaults.set(19.0, forKey: SettingsKeys.fontSize)
 
         let injected = PanelController(
@@ -918,16 +1086,6 @@ final class PanelControllerTests: XCTestCase {
         XCTAssertTrue(injected.textView.isAutomaticQuoteSubstitutionEnabled)
         XCTAssertTrue(injected.textView.isAutomaticDashSubstitutionEnabled)
         XCTAssertEqual(injected.textView.font?.pointSize, 19)
-        let injectedPanel = try XCTUnwrap(injected.textView.window as? ScratchpadPanel)
-        let counts = try XCTUnwrap(
-            descendants(of: injectedPanel.contentView, as: NSTextField.self).first {
-                $0.identifier?.rawValue == "panel-counts"
-            }
-        )
-        XCTAssertTrue(counts.isHidden)
-        defaults.set(true, forKey: SettingsKeys.showStatistics)
-        injected.applySettings()
-        XCTAssertFalse(counts.isHidden)
         if #available(macOS 15.1, *) {
             XCTAssertEqual(injected.textView.writingToolsBehavior, .none)
             defaults.set(true, forKey: SettingsKeys.writingTools)
@@ -1084,13 +1242,6 @@ final class PanelControllerTests: XCTestCase {
             })
     }
 
-    private func panelLabel(identifier: String) throws -> NSTextField {
-        try XCTUnwrap(
-            descendants(of: panel.contentView, as: NSTextField.self).first {
-                $0.identifier?.rawValue == identifier
-            })
-    }
-
     private func keyEvent(
         keyCode: UInt16,
         characters: String = "",
@@ -1150,5 +1301,29 @@ final class PanelControllerTests: XCTestCase {
         return 0.2126 * linear(resolved.redComponent)
             + 0.7152 * linear(resolved.greenComponent)
             + 0.0722 * linear(resolved.blueComponent)
+    }
+}
+
+private final class AssistantStub: NoteAssistant, @unchecked Sendable {
+    let unavailableReason: String?
+    private let answers: [String]
+    private let error: Error?
+    private(set) var requests: [(request: String, notes: [AssistantNote])] = []
+
+    init(answers: [String], error: Error? = nil, unavailableReason: String? = nil) {
+        self.answers = answers
+        self.error = error
+        self.unavailableReason = unavailableReason
+    }
+
+    func answer(
+        _ request: String,
+        notes: [AssistantNote]
+    ) -> AsyncThrowingStream<AnswerUpdate, Error> {
+        requests.append((request, notes))
+        return AsyncThrowingStream { continuation in
+            answers.forEach { continuation.yield(.text($0)) }
+            continuation.finish(throwing: error)
+        }
     }
 }

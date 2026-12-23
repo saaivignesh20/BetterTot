@@ -14,9 +14,13 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 - [ ] Toggling a legacy `- [ ] ` or `- [x] ` line converts it to `☑` or `☐`.
 - [ ] Return on an empty bullet or checkbox removes its marker and exits the
       list.
-- [ ] Markdown headings, bold, italic, inline code, and web links style live;
-      complete delimiters are hidden, bold follows the pad color, and exported
-      text retains the original Markdown.
+- [ ] Markdown headings, bold, italic, strikethrough, inline code, fenced code,
+      and web links style live; complete delimiters are hidden, bold follows
+      the pad color, and exported text retains the original Markdown.
+- [ ] `snake_case_name` and `https://example.com/a_b_c` stay literal; the URL
+      is clickable.
+- [ ] Command-B with no selection, type a word, Command-B, keep typing: only the
+      word is bold. Return at the end of a bold line leaves no visible `**`.
 - [ ] The editor is focused when opened from both the status item and shortcut.
 - [ ] Escape and outside clicks dismiss only an unpinned panel.
 - [ ] Clicking the menu-bar icon while open closes it without reopening it.
@@ -26,8 +30,8 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 - [ ] The close button dismisses both modes; reopening a closed pinned panel
       returns it beneath the menu-bar icon.
 - [ ] The Settings button closes the panel and opens Settings.
-- [ ] The footer reports live line, word, character, and save status, with
-      Settings at the right edge.
+- [ ] The footer shows Ask AI and the save status on the left, and Settings at the
+      right edge.
 - [ ] Seven distinct colored pad selectors are visible, and selection does not
       rely on color alone.
 - [ ] Control-Tab selects the next pad and Control-Shift-Tab selects the
@@ -50,12 +54,22 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 - [ ] Import into a non-empty pad using both Replace and Append.
 - [ ] Export one pad and all pads, then verify the UTF-8 text files.
 
+## Command Bar and Ask AI
+
+- [ ] Command-K opens a one-line box with the cursor in it and the note still visible.
+      Escape closes the box, not the panel.
+- [ ] Typing a word lists at most three matches; Down and Return open the note with the
+      match selected.
+- [ ] An answer streams in, Command-C copies it, and Return adds it as one undo.
+- [ ] With text selected, the box says Selection and the answer uses only that text.
+- [ ] Tab switches to All Notes, and the answer uses every note. A very long note shows its reading progress.
+- [ ] With Apple Intelligence off, the bar explains how to turn it on.
+- [ ] The panel outline and shadow stay round over light and dark windows.
+
 ## Settings
 
 - [ ] General, Pads, Editor, Storage, and Updates are reachable from the vertical
       navigation and fit within the compact window in light and dark appearances.
-- [ ] Each settings icon remains inside one circular material container; the
-      selected icon uses the accent color and inactive icons remain gray.
 - [ ] A changed global shortcut works outside BetterTot and survives relaunch.
 - [ ] Select each pad on the Pads page, assign a name and color, and confirm its
       panel dot, tooltip, and editor accessibility label update immediately.
@@ -67,7 +81,8 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
       and sends typing to the note.
 - [ ] A shortcut already owned by another app produces an actionable alert and
       leaves the previous shortcut active.
-- [ ] Font and text-substitution settings apply and survive relaunch.
+- [ ] Choosing a font or size updates the preview and every pad at once; font and
+      text-substitution settings survive relaunch.
 - [ ] On an Apple Intelligence-compatible Mac running macOS 15.1 or later,
       Writing Tools & Siri is off by default; enabling it restores the system
       writing-tools cursor affordance, and disabling it removes that affordance.

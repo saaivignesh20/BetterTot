@@ -26,6 +26,14 @@ identifier, analytics identifier, or backup data. BetterTot never downloads or
 installs an update automatically. When a newer release exists, BetterTot can
 open its validated `https://github.com/` release page in your browser.
 
+## Ask AI
+
+Ask AI uses the Apple Intelligence model that runs on your Mac. BetterTot gives
+the model your request and the text you choose: the selected text, the open note,
+or all notes. It does this only when you send a request. BetterTot does not use
+Apple's Private Cloud Compute or any other AI server, and does not save your
+requests or the answers.
+
 ## Writing Tools and Siri
 
 Apple Writing Tools and Siri integration is disabled by default. When you

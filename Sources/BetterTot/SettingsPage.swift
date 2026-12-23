@@ -21,11 +21,21 @@ enum SettingsPage: Int, CaseIterable {
 
     var symbol: String {
         switch self {
-        case .general: "gearshape"
-        case .pads: "circle.grid.2x2"
-        case .editor: "pencil"
-        case .storage: "internaldrive"
+        case .general: "gearshape.fill"
+        case .pads: "circle.grid.2x2.fill"
+        case .editor: "textformat"
+        case .storage: "icloud.fill"
         case .updates: "arrow.clockwise"
+        }
+    }
+
+    var color: NSColor {
+        switch self {
+        case .general: .systemGray
+        case .pads: .systemOrange
+        case .editor: .systemIndigo
+        case .storage: .systemBlue
+        case .updates: .systemGreen
         }
     }
 }

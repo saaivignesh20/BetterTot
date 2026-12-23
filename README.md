@@ -71,9 +71,14 @@ bundle and do not want to update the installed application.
 - Pinning by dragging, with position restored between launches
 - Per-pad undo history, selection, and scroll position
 - Footer controls for bulleted, numbered, and checkbox lists
-- Optional live line, word, and character statistics
 - Native inline checkboxes backed by portable Markdown task-list text
-- Live Markdown styling for headings, emphasis, code, and web links
+- Live Markdown styling for headings, bold, italic, strikethrough, underline,
+  inline code, fenced code blocks, Markdown links, and bare web links;
+  `snake_case`, URLs, and code stay literal, and `\*` escapes a marker
+- One-line ask box (`Command-K`) that also finds notes and actions as you type
+- Ask AI about a selection, a note, or all notes with Apple's on-device model
+  (macOS 26 or later with Apple Intelligence); notes never leave the Mac
+- Liquid Glass panel on macOS 26 and later
 - Optional Apple Writing Tools and Siri support on compatible Macs running macOS 15.1 or later
 - Crash recovery through an append-only journal
 - Atomic local saves with rolling iCloud Drive backups
@@ -103,11 +108,14 @@ bundle and do not want to update the installed application.
 | `Shift-Command-C` | Copy the entire pad |
 | `Shift-Command-Delete` | Clear the pad |
 | `Command-P` | Pin or unpin |
+| `Command-K` | Open or close the ask box |
+| `Tab` / `Command-Return` | In the ask box, switch to all notes / ask all notes |
 | `Command-W` | Close the panel |
 | `Command-Return` | Toggle the checkbox on the current line |
 | `Command-B` | Toggle bold Markdown styling |
 | `Command-I` | Toggle italic Markdown styling |
 | `Command-U` | Toggle underline styling |
+| `Shift-Command-X` | Toggle strikethrough styling |
 | `Escape` | Dismiss an unpinned panel |
 
 Standard macOS editing shortcuts remain available. The pad-switching shortcuts

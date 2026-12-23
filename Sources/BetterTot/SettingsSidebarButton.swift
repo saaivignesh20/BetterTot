@@ -1,92 +1,42 @@
 import AppKit
-import QuartzCore
 
+/// A sidebar row: a colored icon tile and a title, like System Settings.
 final class SettingsSidebarButton: NSButton {
     let page: SettingsContentView.Page
 
-    private let iconMaterial = SettingsSidebarIconMaterialView()
-    private let iconTintView = NSView()
-    private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private var isHovering = false
     private var trackingAreaReference: NSTrackingArea?
 
-    init(title: String, symbol: String, page: SettingsContentView.Page) {
+    init(page: SettingsContentView.Page) {
         self.page = page
         super.init(frame: .zero)
-        self.title = ""
+        title = ""
         identifier = NSUserInterfaceItemIdentifier("settings-navigation-\(page.identifier)")
         setButtonType(.toggle)
         isBordered = false
-        isTransparent = true
         wantsLayer = true
         layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-        let symbolImage = NSImage(
-            systemSymbolName: symbol,
-            accessibilityDescription: title
-        )?.withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        )
 
-        iconMaterial.identifier = NSUserInterfaceItemIdentifier(
-            "settings-navigation-icon-material-\(page.identifier)"
-        )
-        iconMaterial.material = .selection
-        iconMaterial.blendingMode = .withinWindow
-        iconMaterial.state = .active
-        iconMaterial.wantsLayer = true
-        iconMaterial.layer?.cornerRadius = 14
-        iconMaterial.layer?.cornerCurve = .continuous
-        iconMaterial.layer?.masksToBounds = true
-        iconMaterial.translatesAutoresizingMaskIntoConstraints = false
-        iconMaterial.setAccessibilityElement(false)
-        addSubview(iconMaterial)
+        let icon = SettingsIconTile(page: page, size: 22)
+        addSubview(icon)
 
-        iconTintView.identifier = NSUserInterfaceItemIdentifier(
-            "settings-navigation-icon-tint-\(page.identifier)"
-        )
-        iconTintView.wantsLayer = true
-        iconTintView.layer?.cornerRadius = 14
-        iconTintView.layer?.cornerCurve = .continuous
-        iconTintView.layer?.masksToBounds = true
-        iconTintView.translatesAutoresizingMaskIntoConstraints = false
-        iconTintView.setAccessibilityElement(false)
-        iconMaterial.addSubview(iconTintView)
-
-        iconView.image = symbolImage
-        iconView.imageScaling = .scaleProportionallyDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.setAccessibilityElement(false)
-        iconMaterial.addSubview(iconView)
-
-        titleLabel.stringValue = title
+        titleLabel.stringValue = page.title
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(titleLabel)
 
         setAccessibilityRole(.radioButton)
-        setAccessibilityLabel(title)
-        toolTip = title
+        setAccessibilityLabel(page.title)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 34),
-            iconMaterial.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            iconMaterial.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconMaterial.widthAnchor.constraint(equalToConstant: 28),
-            iconMaterial.heightAnchor.constraint(equalToConstant: 28),
-            iconTintView.leadingAnchor.constraint(equalTo: iconMaterial.leadingAnchor),
-            iconTintView.trailingAnchor.constraint(equalTo: iconMaterial.trailingAnchor),
-            iconTintView.topAnchor.constraint(equalTo: iconMaterial.topAnchor),
-            iconTintView.bottomAnchor.constraint(equalTo: iconMaterial.bottomAnchor),
-            iconView.centerXAnchor.constraint(equalTo: iconMaterial.centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: iconMaterial.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 16),
-            iconView.heightAnchor.constraint(equalToConstant: 16),
-            titleLabel.leadingAnchor.constraint(equalTo: iconMaterial.trailingAnchor, constant: 10),
+            heightAnchor.constraint(equalToConstant: 32),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
         ])
         updateAppearance()
     }
@@ -98,8 +48,18 @@ final class SettingsSidebarButton: NSButton {
         state == .on
     }
 
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        // The row's explicit icon and label avoid NSButtonCell redraw artifacts on glass.
+        // The icon, label, and layer color draw the row.
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
     }
 
     override var state: NSControl.StateValue {
@@ -156,65 +116,65 @@ final class SettingsSidebarButton: NSButton {
     private func moveSelection(by offset: Int) {
         guard let stack = superview as? NSStackView else { return }
         let buttons = stack.arrangedSubviews.compactMap { $0 as? SettingsSidebarButton }
-        guard let index = buttons.firstIndex(of: self), !buttons.isEmpty else { return }
+        guard let index = buttons.firstIndex(of: self) else { return }
 
-        let destination = (index + offset + buttons.count) % buttons.count
-        let button = buttons[destination]
+        let button = buttons[(index + offset + buttons.count) % buttons.count]
         button.performClick(nil)
         window?.makeFirstResponder(button)
     }
 
     private func updateAppearance() {
         let selected = state == .on
-        let titleColor: NSColor
-        let iconColor: NSColor
-        let layerTint: NSColor
-        let iconTintAlpha: CGFloat
-        let rowTintAlpha: CGFloat?
-        if selected {
-            titleColor = .labelColor
-            iconColor = .selectedControlTextColor
-            layerTint = SettingsContentView.pageAccentColor
-            iconTintAlpha = 0.82
-            rowTintAlpha = 0.20
-        } else if isHovering {
-            titleColor = .labelColor
-            iconColor = .labelColor
-            layerTint = .labelColor
-            iconTintAlpha = 0.08
-            rowTintAlpha = 0.05
-        } else {
-            titleColor = .secondaryLabelColor
-            iconColor = .secondaryLabelColor
-            layerTint = .labelColor
-            iconTintAlpha = 0.04
-            rowTintAlpha = nil
-        }
-
-        iconView.contentTintColor = iconColor
-        titleLabel.font = .systemFont(
-            ofSize: 13,
-            weight: selected ? .semibold : .medium
-        )
-        titleLabel.textColor = titleColor
+        titleLabel.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+        titleLabel.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
         setAccessibilityValue(selected ? 1 : 0)
-        var rowCGColor: CGColor?
-        var iconCGColor: CGColor?
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            rowCGColor = rowTintAlpha.map { layerTint.withAlphaComponent($0).cgColor }
-            iconCGColor = layerTint.withAlphaComponent(iconTintAlpha).cgColor
+            layer?.backgroundColor = if selected {
+                NSColor.selectedContentBackgroundColor.cgColor
+            } else if isHovering {
+                NSColor.labelColor.withAlphaComponent(0.06).cgColor
+            } else {
+                nil
+            }
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.backgroundColor = rowCGColor
-        iconMaterial.layer?.backgroundColor = nil
-        iconTintView.layer?.backgroundColor = iconCGColor
-        CATransaction.commit()
     }
 }
 
-private final class SettingsSidebarIconMaterialView: NSVisualEffectView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
+/// A white symbol on a colored rounded square.
+final class SettingsIconTile: NSView {
+    private let color: NSColor
+
+    init(page: SettingsPage, size: CGFloat) {
+        color = page.color
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = size * 0.26
+        layer?.cornerCurve = .continuous
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(false)
+
+        let symbol = NSImageView(image: NSImage(
+            systemSymbolName: page.symbol,
+            accessibilityDescription: nil
+        )?.withSymbolConfiguration(.init(pointSize: size * 0.55, weight: .medium)) ?? NSImage())
+        symbol.contentTintColor = .white
+        symbol.translatesAutoresizingMaskIntoConstraints = false
+        symbol.setAccessibilityElement(false)
+        addSubview(symbol)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: size),
+            heightAnchor.constraint(equalToConstant: size),
+            symbol.centerXAnchor.constraint(equalTo: centerXAnchor),
+            symbol.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = color.cgColor
     }
 }

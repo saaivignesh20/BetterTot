@@ -172,6 +172,7 @@ struct CheckboxTextProjection {
     let attributedString: NSAttributedString
     let canonicalSource: String
     let inputToDisplayMap: CheckboxCoordinateMap
+    let codeBlocks: [NSRange]
 }
 
 struct CanonicalCheckboxText {
@@ -271,14 +272,27 @@ private struct SerializedCheckboxText {
     let map: CheckboxCoordinateMap
 }
 
-final class CheckboxTextView: NSTextView {
+final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
     var onCheckboxActivation: ((Int) -> Void)?
+    private var codeBlocks: [NSRange] = []
+    /// Character edits since the text was last styled.
+    private var unstyledEdit: TextEdit?
     private var checkboxTintColor = NSColor.controlAccentColor
     private var editorBaseFont = NSFont.systemFont(ofSize: 14)
     private var isTrackingCheckboxGesture = false
+    /// Styles toggled at a caret with nothing selected; the next typed text is
+    /// wrapped in their markers. Only valid while the caret stays at
+    /// `pendingInlineStyleLocation`.
+    private var pendingInlineStyles: [MarkdownInlineStyle] = []
+    private var pendingInlineStyleLocation = NSNotFound
 
     static func makeScrollable() -> (scrollView: NSScrollView, textView: CheckboxTextView) {
         let textView = CheckboxTextView(frame: .zero)
+        // Reading layoutManager selects TextKit 1, which the custom drawing needs.
+        if textView.layoutManager != nil {
+            textView.textContainer?.replaceLayoutManager(MarkdownLayoutManager())
+        }
+        textView.textStorage?.delegate = textView
         textView.minSize = .zero
         textView.maxSize = NSSize(
             width: CGFloat.greatestFiniteMagnitude,
@@ -293,7 +307,7 @@ final class CheckboxTextView: NSTextView {
             height: CGFloat.greatestFiniteMagnitude
         )
 
-        let scrollView = NSScrollView(frame: .zero)
+        let scrollView = SlimScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
@@ -307,23 +321,6 @@ final class CheckboxTextView: NSTextView {
 
     var plainText: String {
         serializeCurrentText().plainText
-    }
-
-    var visibleText: String {
-        let text = attributedString()
-        let string = text.string as NSString
-        let fullRange = NSRange(location: 0, length: text.length)
-        var result = ""
-        text.enumerateAttributes(in: fullRange) { attributes, range, _ in
-            if attributes[MarkdownStyling.hiddenSyntaxAttribute] != nil { return }
-            if let attachment = attributes[.attachment] as? NSTextAttachment,
-               let cell = attachment.attachmentCell as? CheckboxAttachmentCell {
-                result += cell.isChecked ? "☑" : "☐"
-            } else {
-                result += string.substring(with: range)
-            }
-        }
-        return result
     }
 
     func sourceRange(forDisplayRange range: NSRange) -> NSRange {
@@ -401,9 +398,12 @@ final class CheckboxTextView: NSTextView {
         editorBaseFont = baseFont
         let projection = Self.project(source, baseFont: baseFont, tintColor: tintColor)
         textStorage?.setAttributedString(projection.attributedString)
+        codeBlocks = projection.codeBlocks
+        unstyledEdit = nil
         typingAttributes[.font] = baseFont
         typingAttributes[.foregroundColor] = NSColor.labelColor
         typingAttributes[.paragraphStyle] = Self.paragraphStyle(for: baseFont)
+        pendingInlineStyles.removeAll()
         window?.invalidateCursorRects(for: self)
         return projection
     }
@@ -447,11 +447,12 @@ final class CheckboxTextView: NSTextView {
         }
         applyCheckboxHangingIndents(baseFont: baseFont)
         if let textStorage {
-            MarkdownStyling.apply(
+            codeBlocks = MarkdownStyling.apply(
                 to: textStorage,
                 baseFont: baseFont,
                 tintColor: tintColor
             )
+            unstyledEdit = nil
         }
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
@@ -501,8 +502,19 @@ final class CheckboxTextView: NSTextView {
     override func resetCursorRects() {
         super.resetCursorRects()
         guard let layoutManager, let textContainer else { return }
-        let fullRange = NSRange(location: 0, length: attributedString().length)
-        textStorage?.enumerateAttribute(.attachment, in: fullRange) { value, range, _ in
+        // Cursor rects are clipped to the visible area, so skip the rest.
+        let visibleGlyphs = layoutManager.glyphRange(
+            forBoundingRect: visibleRect.offsetBy(
+                dx: -textContainerOrigin.x,
+                dy: -textContainerOrigin.y
+            ),
+            in: textContainer
+        )
+        let visibleRange = layoutManager.characterRange(
+            forGlyphRange: visibleGlyphs,
+            actualGlyphRange: nil
+        )
+        textStorage?.enumerateAttribute(.attachment, in: visibleRange) { value, range, _ in
             guard value is NSTextAttachment else { return }
             let glyphRange = layoutManager.glyphRange(
                 forCharacterRange: range,
@@ -524,10 +536,24 @@ final class CheckboxTextView: NSTextView {
         }
     }
 
+    func textStorage(
+        _ textStorage: NSTextStorage,
+        didProcessEditing editedMask: NSTextStorageEditActions,
+        range editedRange: NSRange,
+        changeInLength delta: Int
+    ) {
+        guard editedMask.contains(.editedCharacters) else { return }
+        let edit = TextEdit(range: editedRange, lengthDelta: delta)
+        unstyledEdit = unstyledEdit?.followed(by: edit) ?? edit
+    }
+
     override func didChangeText() {
-        if let textStorage {
-            MarkdownStyling.apply(
-                to: textStorage,
+        if let textStorage, let edit = unstyledEdit {
+            unstyledEdit = nil
+            codeBlocks = MarkdownStyling.update(
+                textStorage,
+                after: edit,
+                previousCodeBlocks: codeBlocks,
                 baseFont: editorBaseFont,
                 tintColor: checkboxTintColor
             )
@@ -597,14 +623,20 @@ final class CheckboxTextView: NSTextView {
 
         let markers = style.markers
         if selection.length == 0 {
-            replaceCharacters(
-                in: selection,
-                withSourceText: markers.opening + markers.closing
-            )
-            setSelectedRange(NSRange(
-                location: selection.location + (markers.opening as NSString).length,
-                length: 0
-            ))
+            if pendingInlineStyleLocation != selection.location {
+                pendingInlineStyles.removeAll()
+            }
+            if let index = pendingInlineStyles.firstIndex(of: style) {
+                pendingInlineStyles.remove(at: index)
+            } else if let closing = closingSyntaxRange(for: style, at: selection.location) {
+                // The caret sits at the end of styled text: step out of it.
+                pendingInlineStyles.removeAll()
+                setSelectedRange(NSRange(location: NSMaxRange(closing), length: 0))
+                return true
+            } else {
+                pendingInlineStyles.append(style)
+            }
+            pendingInlineStyleLocation = selection.location
             return true
         }
 
@@ -626,10 +658,7 @@ final class CheckboxTextView: NSTextView {
             attributedString().attributedSubstring(from: expandedRange)
         ).source
         if let wrappedMarkers = style.markerPairs.first(where: { pair in
-            expandedSource.hasPrefix(pair.opening)
-                && expandedSource.hasSuffix(pair.closing)
-                && (expandedSource as NSString).length
-                    >= (pair.opening as NSString).length + (pair.closing as NSString).length
+            Self.source(expandedSource, isWrappedIn: pair, for: style)
         }) {
             let openingLength = (wrappedMarkers.opening as NSString).length
             let closingLength = (wrappedMarkers.closing as NSString).length
@@ -657,8 +686,54 @@ final class CheckboxTextView: NSTextView {
         return true
     }
 
+    /// Moves a caret that sits before hidden closing markers at the end of its
+    /// line past them, so a line break never splits `**word|**`.
+    func moveCaretPastTrailingHiddenSyntax() {
+        let selection = selectedRange()
+        guard selection.location != NSNotFound, selection.length == 0 else { return }
+        let target = locationPastTrailingHiddenSyntax(selection.location)
+        if target != selection.location {
+            setSelectedRange(NSRange(location: target, length: 0))
+        }
+    }
+
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
-        let range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        var range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        let styles = pendingInlineStyles
+        let stylesApply = range.length == 0 && range.location == pendingInlineStyleLocation
+        pendingInlineStyles.removeAll()
+        if let inserted = Self.stringValue(of: insertString),
+           range.location != NSNotFound,
+           NSMaxRange(range) <= attributedString().length,
+           !hasMarkedText() {
+            if inserted.contains(where: \.isNewline) {
+                if range.length == 0 {
+                    range.location = locationPastTrailingHiddenSyntax(range.location)
+                    super.insertText(insertString, replacementRange: range)
+                    return
+                }
+            } else if stylesApply, !styles.isEmpty, !inserted.isEmpty {
+                if inserted.allSatisfy(\.isWhitespace) {
+                    // Markers cannot open before whitespace; keep waiting.
+                    super.insertText(insertString, replacementRange: range)
+                    pendingInlineStyles = styles
+                    pendingInlineStyleLocation = selectedRange().location
+                    return
+                }
+                let opening = styles.map(\.markers.opening).joined()
+                let closing = styles.reversed().map(\.markers.closing).joined()
+                replaceCharacters(in: range, withSourceText: opening + inserted + closing)
+                // Leave the caret before the closing markers so typing continues
+                // inside the styled text.
+                setSelectedRange(NSRange(
+                    location: range.location
+                        + (opening as NSString).length
+                        + (inserted as NSString).length,
+                    length: 0
+                ))
+                return
+            }
+        }
         guard let inserted = Self.stringValue(of: insertString),
               !inserted.contains(where: \.isNewline),
               range.location != NSNotFound,
@@ -767,11 +842,16 @@ final class CheckboxTextView: NSTextView {
             inputLocation = NSMaxRange(lineRange)
         }
 
-        MarkdownStyling.apply(to: output, baseFont: baseFont, tintColor: tintColor)
+        let codeBlocks = MarkdownStyling.apply(
+            to: output,
+            baseFont: baseFont,
+            tintColor: tintColor
+        )
         return CheckboxTextProjection(
             attributedString: output,
             canonicalSource: canonicalSource,
-            inputToDisplayMap: CheckboxCoordinateMap(replacements: inputReplacements)
+            inputToDisplayMap: CheckboxCoordinateMap(replacements: inputReplacements),
+            codeBlocks: codeBlocks
         )
     }
 
@@ -905,6 +985,64 @@ final class CheckboxTextView: NSTextView {
         if let string = value as? String { return string }
         if let attributed = value as? NSAttributedString { return attributed.string }
         return nil
+    }
+
+    private func locationPastTrailingHiddenSyntax(_ location: Int) -> Int {
+        let string = attributedString().string as NSString
+        guard location < string.length else { return location }
+        var lineEnd = 0
+        var contentsEnd = 0
+        string.getLineStart(
+            nil,
+            end: &lineEnd,
+            contentsEnd: &contentsEnd,
+            for: NSRange(location: location, length: 0)
+        )
+        guard location < contentsEnd,
+              let hidden = hiddenSyntaxRange(at: location),
+              NSMaxRange(hidden) >= contentsEnd else {
+            return location
+        }
+        return contentsEnd
+    }
+
+    /// The hidden closing markers of `style` that start at `location`, when the
+    /// caret is at the end of styled text rather than before an opening marker.
+    private func closingSyntaxRange(for style: MarkdownInlineStyle, at location: Int) -> NSRange? {
+        let text = attributedString()
+        guard location > 0,
+              let hidden = hiddenSyntaxRange(at: location),
+              hidden.location == location else { return nil }
+        let previous = (text.string as NSString).character(at: location - 1)
+        guard let scalar = Unicode.Scalar(previous),
+              !CharacterSet.whitespacesAndNewlines.contains(scalar) else { return nil }
+        let syntax = (text.string as NSString).substring(with: hidden)
+        guard style.markerPairs.contains(where: { syntax.hasPrefix($0.closing) }) else {
+            return nil
+        }
+        return hidden
+    }
+
+    /// Whether `source` is wrapped in `pair`, using delimiter-run lengths so
+    /// italic never mistakes `**bold**` for `*…*`.
+    private static func source(
+        _ source: String,
+        isWrappedIn pair: (opening: String, closing: String),
+        for style: MarkdownInlineStyle
+    ) -> Bool {
+        let length = (source as NSString).length
+        guard source.hasPrefix(pair.opening),
+              source.hasSuffix(pair.closing),
+              length > (pair.opening as NSString).length + (pair.closing as NSString).length
+        else { return false }
+        guard style == .bold || style == .italic, let marker = pair.opening.first else {
+            return true
+        }
+        let leading = source.prefix { $0 == marker }.count
+        let trailing = source.reversed().prefix { $0 == marker }.count
+        return style == .bold
+            ? leading >= 2 && trailing >= 2
+            : leading % 2 == 1 && trailing % 2 == 1
     }
 
     private func hiddenSyntaxRange(at characterIndex: Int) -> NSRange? {
@@ -1071,5 +1209,14 @@ private extension NSAttributedString {
             stop.pointee = true
         }
         return found
+    }
+}
+
+/// Keeps the slim scroller. AppKit switches a scroll view back to the wide style when a
+/// mouse is connected, which also narrows the text.
+private final class SlimScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
     }
 }

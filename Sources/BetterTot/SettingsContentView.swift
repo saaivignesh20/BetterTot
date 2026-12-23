@@ -1,21 +1,17 @@
 import AppKit
 
-final class SettingsContentView: NSVisualEffectView {
-    static var pageAccentColor: NSColor { .controlAccentColor }
+final class SettingsContentView: NSView {
+    static let size = NSSize(width: 760, height: 540)
     typealias Page = SettingsPage
     let launchAtLogin = NSSwitch()
-    let showStatistics = NSSwitch()
     let spellChecking = NSSwitch()
     let smartQuotes = NSSwitch()
     let smartDashes = NSSwitch()
     let writingTools = NSSwitch()
     let shortcutButton = NSButton(title: "", target: nil, action: nil)
-    let fontLabel = NSTextField(labelWithString: "")
-    let fontButton = SettingsContentView.actionButton(
-        title: "Change...",
-        symbol: "textformat.size",
-        identifier: "change-font"
-    )
+    let fontFamilyButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    let fontSizeButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    let fontPreview = NSTextField(labelWithString: "Buy milk, call Sam, ship the build. 0123456789")
     let backupStatus = NSTextField(labelWithString: "Checking iCloud backup...")
     let latestBackupDate = NSTextField(labelWithString: "Never")
     let latestBackupSize = NSTextField(labelWithString: "—")
@@ -55,17 +51,9 @@ final class SettingsContentView: NSVisualEffectView {
     var onRestoreBackup: (() -> Void)?
     var onOpenICloudBackups: (() -> Void)?
 
+    private static let rowInset: CGFloat = 14
+
     private let pageHost = NSView()
-    private let pageContainer: NSView = {
-        #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                let container = NSGlassEffectContainerView()
-                container.spacing = 8
-                return container
-            }
-        #endif
-        return NSView()
-    }()
     private let updateProgress = NSProgressIndicator()
     private var navigationButtons: [Page: SettingsSidebarButton] = [:]
     private var pages: [Page: NSView] = [:]
@@ -130,41 +118,46 @@ final class SettingsContentView: NSVisualEffectView {
         viewUpdateButton.isHidden = !visible
     }
 
+    /// Fills the font menus and shows `font` as the current choice.
+    func showEditorFont(_ font: NSFont, family: String?) {
+        if fontFamilyButton.numberOfItems == 0 {
+            fontFamilyButton.menu?.items = EditorFonts.menuItems()
+        }
+        fontFamilyButton.select(fontFamilyButton.itemArray.first {
+            $0.representedObject as? String == family
+        })
+
+        let size = Int(font.pointSize.rounded())
+        fontSizeButton.removeAllItems()
+        for option in Set(EditorFonts.sizes + [size]).sorted() {
+            fontSizeButton.addItem(withTitle: "\(option) pt")
+            fontSizeButton.lastItem?.tag = option
+        }
+        fontSizeButton.selectItem(withTag: size)
+        fontPreview.font = font
+    }
+
     private func build() {
-        material = .underWindowBackground
-        state = .active
-
         let sidebar = buildSidebar()
-
-        sidebar.translatesAutoresizingMaskIntoConstraints = false
-        pageContainer.translatesAutoresizingMaskIntoConstraints = false
-        pageHost.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(sidebar)
-        addSubview(pageContainer)
-        #if compiler(>=6.2)
-            if #available(macOS 26.0, *),
-               let glassContainer = pageContainer as? NSGlassEffectContainerView {
-                glassContainer.contentView = pageHost
-            } else {
-                pageContainer.addSubview(pageHost)
-            }
-        #else
-            pageContainer.addSubview(pageHost)
-        #endif
-
+        let divider = NSBox()
+        divider.boxType = .separator
+        for view in [sidebar, divider, pageHost] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            sidebar.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 10),
-            sidebar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            sidebar.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -10),
-            sidebar.widthAnchor.constraint(equalToConstant: 140),
-            pageContainer.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
-            pageContainer.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 8),
-            pageContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
-            pageContainer.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
-            pageHost.topAnchor.constraint(equalTo: pageContainer.topAnchor),
-            pageHost.leadingAnchor.constraint(equalTo: pageContainer.leadingAnchor),
-            pageHost.trailingAnchor.constraint(equalTo: pageContainer.trailingAnchor),
-            pageHost.bottomAnchor.constraint(equalTo: pageContainer.bottomAnchor),
+            sidebar.topAnchor.constraint(equalTo: topAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: 190),
+            divider.topAnchor.constraint(equalTo: topAnchor),
+            divider.bottomAnchor.constraint(equalTo: bottomAnchor),
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            pageHost.topAnchor.constraint(equalTo: topAnchor),
+            pageHost.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            pageHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pageHost.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
         pages = [
@@ -189,35 +182,13 @@ final class SettingsContentView: NSVisualEffectView {
     }
 
     private func buildSidebar() -> NSView {
-        let content = NSView()
-
-        let appIcon = NSImageView(image: BetterTotAppIcon.make())
-        appIcon.imageScaling = .scaleProportionallyUpOrDown
-        appIcon.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            appIcon.widthAnchor.constraint(equalToConstant: 34),
-            appIcon.heightAnchor.constraint(equalToConstant: 34),
-        ])
-
-        let appTitle = Self.textLabel("BetterTot", size: 15, weight: .semibold)
-        let settingsTitle = Self.textLabel("Settings", size: 11, weight: .regular)
-        settingsTitle.textColor = .secondaryLabelColor
-        let titleStack = NSStackView(views: [appTitle, settingsTitle])
-        titleStack.orientation = .vertical
-        titleStack.alignment = .leading
-        titleStack.spacing = 1
-
-        let brand = NSStackView(views: [appIcon, titleStack])
-        brand.orientation = .horizontal
-        brand.alignment = .centerY
-        brand.spacing = 10
+        // The system draws this material as Liquid Glass where it supports it.
+        let sidebar = NSVisualEffectView()
+        sidebar.material = .sidebar
+        sidebar.blendingMode = .behindWindow
 
         let navButtons = Page.allCases.map { page in
-            let button = SettingsSidebarButton(
-                title: page.title,
-                symbol: page.symbol,
-                page: page
-            )
+            let button = SettingsSidebarButton(page: page)
             button.target = self
             button.action = #selector(navigationPressed(_:))
             navigationButtons[page] = button
@@ -227,7 +198,7 @@ final class SettingsContentView: NSVisualEffectView {
         navigation.identifier = NSUserInterfaceItemIdentifier("settings-navigation")
         navigation.orientation = .vertical
         navigation.alignment = .leading
-        navigation.spacing = 3
+        navigation.spacing = 2
         navigation.setAccessibilityElement(true)
         navigation.setAccessibilityRole(.radioGroup)
         navigation.setAccessibilityLabel("Settings sections")
@@ -235,57 +206,19 @@ final class SettingsContentView: NSVisualEffectView {
             button.widthAnchor.constraint(equalTo: navigation.widthAnchor).isActive = true
         }
 
-        let spacer = Self.flexibleSpacer()
-        let stack = NSStackView(views: [brand, navigation, spacer])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 20
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
-
+        navigation.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(navigation)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
-            brand.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            navigation.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            spacer.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            navigation.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 52),
+            navigation.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 10),
+            navigation.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
         ])
-
-        #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                return BetterTotGlassEffectView(content: content, cornerRadius: 16)
-            }
-        #endif
-
-        let material = NSVisualEffectView()
-        material.material = .sidebar
-        material.blendingMode = .withinWindow
-        material.state = .active
-        material.wantsLayer = true
-        material.layer?.cornerRadius = 16
-        material.layer?.masksToBounds = true
-        content.translatesAutoresizingMaskIntoConstraints = false
-        material.addSubview(content)
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: material.topAnchor),
-            content.leadingAnchor.constraint(equalTo: material.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: material.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: material.bottomAnchor),
-        ])
-        return material
+        return sidebar
     }
 
     private func buildGeneralPage() -> NSView {
         launchAtLogin.identifier = NSUserInterfaceItemIdentifier("launch-at-login")
         launchAtLogin.setAccessibilityLabel("Launch at login")
-        configureSwitch(
-            showStatistics,
-            identifier: SettingsKeys.showStatistics,
-            label: "Show text statistics"
-        )
-
         shortcutButton.identifier = NSUserInterfaceItemIdentifier("global-shortcut")
         Self.applyCommandButtonStyle(to: shortcutButton)
         shortcutButton.setAccessibilityLabel("Global shortcut")
@@ -298,24 +231,13 @@ final class SettingsContentView: NSVisualEffectView {
                     settingRow(
                         title: "Launch at Login",
                         detail: "Open BetterTot when you sign in.",
-                        symbol: "power",
-                        tint: .systemGreen,
                         control: launchAtLogin
-                    ),
-                    settingRow(
-                        title: "Text Statistics",
-                        detail: "Show line, word, and character counts in the footer.",
-                        symbol: "number",
-                        tint: .systemTeal,
-                        control: showStatistics
                     ),
                 ]),
                 section(title: "Keyboard", rows: [
                     settingRow(
                         title: "Global Shortcut",
                         detail: "Show or hide the scratchpad.",
-                        symbol: "keyboard",
-                        tint: .systemBlue,
                         control: shortcutButton
                     ),
                 ]),
@@ -333,53 +255,45 @@ final class SettingsContentView: NSVisualEffectView {
             label: "Writing Tools and Siri"
         )
 
-        fontLabel.textColor = .secondaryLabelColor
-        fontLabel.alignment = .right
-        fontLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let fontControls = NSStackView(views: [fontLabel, fontButton])
-        fontControls.orientation = .horizontal
-        fontControls.alignment = .centerY
-        fontControls.spacing = 10
+        fontFamilyButton.identifier = NSUserInterfaceItemIdentifier("editor-font-family")
+        fontFamilyButton.setAccessibilityLabel("Editor font")
+        fontFamilyButton.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        fontSizeButton.identifier = NSUserInterfaceItemIdentifier("editor-font-size")
+        fontSizeButton.setAccessibilityLabel("Editor font size")
+        fontPreview.identifier = NSUserInterfaceItemIdentifier("editor-font-preview")
+        fontPreview.setAccessibilityLabel("Font preview")
+        fontPreview.lineBreakMode = .byTruncatingTail
+        fontPreview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let preview = leadingBlock(fontPreview)
+        preview.heightAnchor.constraint(equalToConstant: 56).isActive = true
 
         return page(
             .editor,
             sections: [
                 section(title: "Typography", rows: [
-                    settingRow(
-                        title: "Editor Font",
-                        detail: "Applied consistently across every pad.",
-                        symbol: "textformat.size",
-                        tint: .systemPurple,
-                        control: fontControls
-                    ),
+                    settingRow(title: "Font", detail: "Used in every pad.", control: fontFamilyButton),
+                    settingRow(title: "Size", detail: nil, control: fontSizeButton),
+                    preview,
                 ]),
                 section(title: "Writing", rows: [
                     settingRow(
                         title: "Check Spelling",
                         detail: "Mark possible misspellings as you type.",
-                        symbol: "checkmark.circle",
-                        tint: .systemGreen,
                         control: spellChecking
                     ),
                     settingRow(
                         title: "Smart Quotes",
                         detail: "Use typographic quotation marks.",
-                        symbol: "quote.opening",
-                        tint: .systemOrange,
                         control: smartQuotes
                     ),
                     settingRow(
                         title: "Smart Dashes",
                         detail: "Use typographic dashes while writing.",
-                        symbol: "minus",
-                        tint: .systemPink,
                         control: smartDashes
                     ),
                     settingRow(
                         title: "Writing Tools & Siri",
                         detail: "Use Apple Intelligence writing assistance on supported Macs.",
-                        symbol: "wand.and.stars",
-                        tint: .systemBlue,
                         control: writingTools
                     ),
                 ]),
@@ -404,6 +318,7 @@ final class SettingsContentView: NSVisualEffectView {
         backupStatus.font = .systemFont(ofSize: 11, weight: .regular)
         backupStatus.maximumNumberOfLines = 2
         backupStatus.lineBreakMode = .byWordWrapping
+        backupStatus.preferredMaxLayoutWidth = 480
         latestBackupDate.identifier = NSUserInterfaceItemIdentifier("backup-latest-date")
         latestBackupSize.identifier = NSUserInterfaceItemIdentifier("backup-latest-size")
         latestBackupDate.font = .systemFont(ofSize: 11, weight: .medium)
@@ -447,11 +362,9 @@ final class SettingsContentView: NSVisualEffectView {
                     settingRow(
                         title: "Backup Status",
                         detailView: statusDetails,
-                        symbol: "icloud",
-                        tint: .systemBlue,
-                        control: NSView()
+                        control: nil
                     ),
-                    leadingBlock(actions, topInset: 18),
+                    leadingBlock(actions),
                 ]),
             ]
         )
@@ -466,6 +379,8 @@ final class SettingsContentView: NSVisualEffectView {
         updateStatus.textColor = .secondaryLabelColor
         updateStatus.maximumNumberOfLines = 2
         updateStatus.lineBreakMode = .byWordWrapping
+        updateStatus.font = .systemFont(ofSize: 11)
+        updateStatus.preferredMaxLayoutWidth = 280
         updateStatus.setAccessibilityLabel("Update status")
 
         updateProgress.style = .spinning
@@ -477,9 +392,9 @@ final class SettingsContentView: NSVisualEffectView {
         let viewUpdateControl = viewUpdateButton
         viewUpdateControl.isHidden = true
         let actionRow = NSStackView(views: [
-            checkUpdatesButton,
-            viewUpdateControl,
             updateProgress,
+            viewUpdateControl,
+            checkUpdatesButton,
         ])
         actionRow.orientation = .horizontal
         actionRow.alignment = .centerY
@@ -516,8 +431,6 @@ final class SettingsContentView: NSVisualEffectView {
                     settingRow(
                         title: "Update Status",
                         detailView: updateStatus,
-                        symbol: "arrow.triangle.2.circlepath",
-                        tint: .systemBlue,
                         control: actionRow
                     ),
                 ]),
@@ -526,18 +439,14 @@ final class SettingsContentView: NSVisualEffectView {
     }
 
     private func page(_ page: Page, sections: [NSView]) -> NSView {
-        let headerIcon = Self.pageHeaderIcon(for: page)
-        let title = Self.textLabel(page.title, size: 22, weight: .semibold)
-        let header = NSStackView(views: [headerIcon, title])
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 10
+        let header = Self.textLabel(page.title, size: 20, weight: .bold)
+        header.setAccessibilityRole(.staticText)
 
         let stack = NSStackView(views: [header] + sections)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
-        stack.setCustomSpacing(24, after: header)
+        stack.setCustomSpacing(16, after: header)
         stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         stack.translatesAutoresizingMaskIntoConstraints = false
         for section in sections {
@@ -548,7 +457,7 @@ final class SettingsContentView: NSVisualEffectView {
         let container = NSView()
         container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 28),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 22),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -24),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -24),
@@ -559,6 +468,8 @@ final class SettingsContentView: NSVisualEffectView {
     private func section(title: String, rows: [NSView]) -> NSView {
         let heading = Self.textLabel(title, size: 12, weight: .semibold)
         heading.textColor = .secondaryLabelColor
+        let headingRow = NSStackView(views: [heading])
+        headingRow.edgeInsets = NSEdgeInsets(top: 0, left: Self.rowInset, bottom: 0, right: 0)
 
         var arranged: [NSView] = []
         for (index, row) in rows.enumerated() {
@@ -568,77 +479,74 @@ final class SettingsContentView: NSVisualEffectView {
             arranged.append(row)
         }
         let rowsStack = NSStackView(views: arranged)
+        let group = FillView(content: rowsStack, cornerRadius: 12)
         rowsStack.orientation = .vertical
         rowsStack.alignment = .width
         rowsStack.spacing = 0
 
-        let stack = NSStackView(views: [heading, rowsStack])
+        let stack = NSStackView(views: [headingRow, group])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
-        rowsStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        stack.spacing = 6
+        group.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return stack
     }
 
-    private func settingRow(
-        title: String,
-        detail: String,
-        symbol: String,
-        tint: NSColor,
-        control: NSView
-    ) -> NSView {
-        settingRow(
-            title: title,
-            detailView: Self.detailLabel(detail),
-            symbol: symbol,
-            tint: tint,
-            control: control
-        )
+    private func settingRow(title: String, detail: String?, control: NSView?) -> NSView {
+        settingRow(title: title, detailView: detail.map(Self.detailLabel), control: control)
     }
 
-    private func settingRow(
-        title: String,
-        detailView: NSView,
-        symbol: String,
-        tint: NSColor,
-        control: NSView
-    ) -> NSView {
-        let icon = Self.iconWell(symbol: symbol, label: title, tint: tint, size: 30)
-        let titleLabel = Self.textLabel(title, size: 14, weight: .medium)
-        detailView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let labelStack = NSStackView(views: [titleLabel, detailView])
-        labelStack.orientation = .vertical
-        labelStack.alignment = .leading
-        labelStack.spacing = 2
-        labelStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    private func settingRow(title: String, detailView: NSView?, control: NSView?) -> NSView {
+        let labels = NSStackView(views: [
+            Self.textLabel(title, size: 13, weight: .regular),
+            detailView,
+        ].compactMap { $0 })
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 2
+        for view in [detailView, labels].compactMap({ $0 }) {
+            view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
 
-        let row = NSStackView(views: [icon, labelStack, Self.flexibleSpacer(), control])
+        let row = NSStackView(views: [labels, Self.flexibleSpacer(), control].compactMap { $0 })
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 12
-        row.edgeInsets = NSEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+        row.edgeInsets = NSEdgeInsets(top: 8, left: Self.rowInset, bottom: 8, right: Self.rowInset)
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        // A stack view lets tall wrapped text overlap its edge insets.
+        row.heightAnchor.constraint(
+            greaterThanOrEqualTo: labels.heightAnchor,
+            constant: 16
+        ).isActive = true
         return row
     }
 
-    private func leadingBlock(
-        _ content: NSView,
-        fillWidth: Bool = false,
-        topInset: CGFloat = 10
-    ) -> NSView {
+    private func leadingBlock(_ content: NSView, fillWidth: Bool = false) -> NSView {
         let wrapper = NSView()
         content.translatesAutoresizingMaskIntoConstraints = false
         wrapper.addSubview(content)
-        var constraints = [
-            content.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: topInset),
-            content.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
-            content.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -10),
-            content.trailingAnchor.constraint(lessThanOrEqualTo: wrapper.trailingAnchor),
-        ]
-        if fillWidth {
-            constraints.append(content.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor))
-        }
-        NSLayoutConstraint.activate(constraints)
+        let trailing = fillWidth
+            ? content.trailingAnchor.constraint(
+                equalTo: wrapper.trailingAnchor,
+                constant: -Self.rowInset
+            )
+            : content.trailingAnchor.constraint(
+                lessThanOrEqualTo: wrapper.trailingAnchor,
+                constant: -Self.rowInset
+            )
+        // Hugs the content unless the caller gives the block a fixed height.
+        let top = content.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 10)
+        top.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            top,
+            content.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor),
+            content.leadingAnchor.constraint(
+                equalTo: wrapper.leadingAnchor,
+                constant: Self.rowInset
+            ),
+            trailing,
+        ])
         return wrapper
     }
 
@@ -650,8 +558,14 @@ final class SettingsContentView: NSVisualEffectView {
         wrapper.addSubview(separator)
         NSLayoutConstraint.activate([
             separator.topAnchor.constraint(equalTo: wrapper.topAnchor),
-            separator.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 42),
-            separator.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
+            separator.leadingAnchor.constraint(
+                equalTo: wrapper.leadingAnchor,
+                constant: Self.rowInset
+            ),
+            separator.trailingAnchor.constraint(
+                equalTo: wrapper.trailingAnchor,
+                constant: -Self.rowInset
+            ),
             separator.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
         ])
         return wrapper
@@ -678,66 +592,7 @@ final class SettingsContentView: NSVisualEffectView {
     }
 
     private static func applyCommandButtonStyle(to button: NSButton) {
-        button.contentTintColor = .labelColor
-        button.isBordered = true
-        button.showsBorderOnlyWhileMouseInside = false
         button.bezelStyle = .rounded
-        button.controlSize = .regular
-    }
-
-    private static func pageHeaderIcon(for page: Page) -> NSView {
-        let container = NSView()
-        container.identifier = NSUserInterfaceItemIdentifier(
-            "settings-header-icon-\(page.identifier)"
-        )
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 16
-        container.layer?.cornerCurve = .continuous
-        container.layer?.backgroundColor = pageAccentColor.withAlphaComponent(0.82).cgColor
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.setAccessibilityElement(false)
-
-        let image = NSImageView(image: symbolImage(page.symbol, label: page.title, pointSize: 15))
-        image.contentTintColor = .selectedControlTextColor
-        image.translatesAutoresizingMaskIntoConstraints = false
-        image.setAccessibilityElement(false)
-        container.addSubview(image)
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 32),
-            container.heightAnchor.constraint(equalToConstant: 32),
-            image.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            image.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            image.widthAnchor.constraint(equalToConstant: 18),
-            image.heightAnchor.constraint(equalToConstant: 18),
-        ])
-        return container
-    }
-
-    private static func iconWell(
-        symbol: String,
-        label: String,
-        tint: NSColor,
-        size: CGFloat
-    ) -> NSView {
-        let container = NSView()
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 7
-        container.layer?.backgroundColor = tint.withAlphaComponent(0.15).cgColor
-        container.translatesAutoresizingMaskIntoConstraints = false
-
-        let image = NSImageView(image: symbolImage(symbol, label: label, pointSize: 14))
-        image.contentTintColor = tint
-        image.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(image)
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: size),
-            container.heightAnchor.constraint(equalToConstant: size),
-            image.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            image.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            image.widthAnchor.constraint(equalToConstant: 17),
-            image.heightAnchor.constraint(equalToConstant: 17),
-        ])
-        return container
     }
 
     private static func detailLabel(_ text: String) -> NSTextField {

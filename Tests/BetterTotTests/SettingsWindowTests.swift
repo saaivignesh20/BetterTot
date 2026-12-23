@@ -30,7 +30,6 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: SettingsKeys.smartQuotes))
         XCTAssertFalse(defaults.bool(forKey: SettingsKeys.smartDashes))
         XCTAssertFalse(defaults.bool(forKey: SettingsKeys.writingTools))
-        XCTAssertTrue(defaults.bool(forKey: SettingsKeys.showStatistics))
         XCTAssertEqual(defaults.string(forKey: SettingsKeys.fontName), "AmericanTypewriter")
         XCTAssertEqual(defaults.double(forKey: SettingsKeys.fontSize), 14)
         XCTAssertEqual(SettingsKeys.editorFont(in: defaults).fontName, "AmericanTypewriter")
@@ -69,7 +68,6 @@ final class SettingsWindowTests: XCTestCase {
         let view = SettingsContentView()
         let commandIdentifiers = [
             "global-shortcut",
-            "change-font",
             "backup-now",
             "restore-backup",
             "open-icloud-backups",
@@ -82,22 +80,9 @@ final class SettingsWindowTests: XCTestCase {
             let button = try XCTUnwrap(buttons.first {
                 $0.identifier?.rawValue == identifier
             })
-            XCTAssertEqual(button.contentTintColor, .labelColor, identifier)
             XCTAssertTrue(button.isBordered, identifier)
-            XCTAssertFalse(button.showsBorderOnlyWhileMouseInside, identifier)
             XCTAssertEqual(button.bezelStyle, .rounded, identifier)
-            #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    XCTAssertFalse(button.superview is BetterTotGlassEffectView, identifier)
-                }
-            #endif
         }
-
-        #if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                XCTAssertNotNil(allSubviews(of: view).first { $0 is NSGlassEffectContainerView })
-            }
-        #endif
     }
 
     func testStoragePageExposesOnlyICloudBackupControls() throws {
@@ -151,20 +136,6 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertTrue(view.restoreBackupButton.isEnabled)
     }
 
-    func testSettingsPageHeadersUseCircularAccentIcons() {
-        let windowSize = NSSize(width: 800, height: 460)
-        let view = SettingsContentView(frame: NSRect(origin: .zero, size: windowSize))
-        view.layoutSubtreeIfNeeded()
-        let headerIcons = allSubviews(of: view).filter {
-            $0.identifier?.rawValue.hasPrefix("settings-header-icon-") == true
-        }
-
-        XCTAssertEqual(headerIcons.count, SettingsContentView.Page.allCases.count)
-        XCTAssertTrue(headerIcons.allSatisfy { $0.frame.size == NSSize(width: 32, height: 32) })
-        XCTAssertTrue(headerIcons.allSatisfy { $0.layer?.cornerRadius == 16 })
-        XCTAssertTrue(headerIcons.allSatisfy { $0.layer?.backgroundColor != nil })
-    }
-
     func testSettingsWindowUsesUnifiedTransparentTitlebar() throws {
         let controller = SettingsWindowController(
             store: WorkspaceStore(root: root),
@@ -178,8 +149,6 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertTrue(window.titlebarAppearsTransparent)
         XCTAssertEqual(window.titleVisibility, .hidden)
         XCTAssertEqual(window.titlebarSeparatorStyle, .none)
-        XCTAssertFalse(window.isOpaque)
-        XCTAssertEqual(window.backgroundColor, .clear)
     }
 
     func testSettingsWindowUsesCompactFixedWidth() throws {
@@ -204,14 +173,14 @@ final class SettingsWindowTests: XCTestCase {
 
         window.contentView?.layoutSubtreeIfNeeded()
 
-        XCTAssertEqual(window.contentView?.frame.width, 800)
-        XCTAssertEqual(window.contentMinSize, NSSize(width: 800, height: 460))
-        XCTAssertEqual(window.contentMaxSize, NSSize(width: 800, height: 460))
+        XCTAssertEqual(window.contentView?.frame.width, 760)
+        XCTAssertEqual(window.contentMinSize, SettingsContentView.size)
+        XCTAssertEqual(window.contentMaxSize, SettingsContentView.size)
         XCTAssertFalse(window.styleMask.contains(.resizable))
     }
 
     func testSettingsPagesRenderAtWindowSize() throws {
-        let windowSize = NSSize(width: 800, height: 460)
+        let windowSize = SettingsContentView.size
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: windowSize),
             styleMask: [.titled, .closable],
@@ -306,7 +275,6 @@ final class SettingsWindowTests: XCTestCase {
         defaults.set(false, forKey: SettingsKeys.spellChecking)
         defaults.set(true, forKey: SettingsKeys.smartQuotes)
         defaults.set(true, forKey: SettingsKeys.smartDashes)
-        defaults.set(false, forKey: SettingsKeys.showStatistics)
         SettingsKeys.save(try XCTUnwrap(NSFont(name: "Menlo", size: 17)), to: defaults)
 
         let shortcut = Shortcut(
@@ -340,14 +308,10 @@ final class SettingsWindowTests: XCTestCase {
         let writingTools = try XCTUnwrap(switches.first {
             $0.identifier?.rawValue == SettingsKeys.writingTools
         })
-        let showStatistics = try XCTUnwrap(switches.first {
-            $0.identifier?.rawValue == SettingsKeys.showStatistics
-        })
         XCTAssertEqual(spell.state, .off)
         XCTAssertEqual(quotes.state, .on)
         XCTAssertEqual(dashes.state, .on)
         XCTAssertEqual(writingTools.state, .off)
-        XCTAssertEqual(showStatistics.state, .off)
         XCTAssertEqual(buttons.first { $0.accessibilityLabel() == "Global shortcut" }?.title, "⌥⌘F13")
 
         quotes.state = .off
@@ -358,13 +322,13 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertTrue(writingTools.sendAction(writingTools.action, to: writingTools.target))
         XCTAssertTrue(defaults.bool(forKey: SettingsKeys.writingTools))
 
-        showStatistics.state = .on
-        XCTAssertTrue(showStatistics.sendAction(showStatistics.action, to: showStatistics.target))
-        XCTAssertTrue(defaults.bool(forKey: SettingsKeys.showStatistics))
-
         let labels = allSubviews(of: try XCTUnwrap(controller.window?.contentView))
             .compactMap { $0 as? NSTextField }
-        XCTAssertTrue(labels.contains { $0.stringValue.contains("17") && $0.stringValue.contains("Menlo") })
+        let preview = try XCTUnwrap(labels.first {
+            $0.identifier?.rawValue == "editor-font-preview"
+        })
+        XCTAssertEqual(preview.font?.familyName, "Menlo")
+        XCTAssertEqual(preview.font?.pointSize, 17)
     }
 
     func testVerticalSidebarSwitchesBetweenFiveSettingsPages() async throws {
@@ -389,44 +353,20 @@ final class SettingsWindowTests: XCTestCase {
             buttons.map { $0.accessibilityLabel() ?? "" },
             ["General", "Pads", "Editor", "Storage", "Updates"]
         )
-        XCTAssertTrue(buttons.allSatisfy { $0.title.isEmpty && $0.image == nil })
-        let iconMaterials = try buttons.map { button in
-            try XCTUnwrap(
-                button.subviews.compactMap { $0 as? NSVisualEffectView }.first
-            )
+        let titles = try buttons.map { button in
+            try XCTUnwrap(button.subviews.compactMap { $0 as? NSTextField }.first)
         }
-        let iconViews = try buttons.map { button in
-            try XCTUnwrap(
-                allSubviews(of: button).compactMap { $0 as? NSImageView }.first
-            )
-        }
-        let iconTintViews = try buttons.map { button in
-            try XCTUnwrap(
-                allSubviews(of: button).first {
-                    $0.identifier?.rawValue.hasPrefix("settings-navigation-icon-tint-") == true
-                }
-            )
-        }
-        XCTAssertTrue(iconViews.allSatisfy { $0.image != nil })
-        XCTAssertTrue(iconMaterials.allSatisfy { $0.material == .selection })
-        XCTAssertTrue(iconMaterials.allSatisfy { $0.frame.width == $0.frame.height })
-        XCTAssertTrue(iconMaterials.allSatisfy { $0.layer?.cornerRadius == 14 })
-        XCTAssertEqual(buttons[0].layer?.cornerRadius, 8)
+        XCTAssertEqual(titles.map(\.stringValue), ["General", "Pads", "Editor", "Storage", "Updates"])
         XCTAssertNotNil(buttons[0].layer?.backgroundColor)
         XCTAssertTrue(buttons.dropFirst().allSatisfy { $0.layer?.backgroundColor == nil })
-        for (button, material) in zip(buttons, iconMaterials) {
-            let buttonSuperview = try XCTUnwrap(button.superview)
-            let materialCenter = NSPoint(x: material.bounds.midX, y: material.bounds.midY)
-            let hitPoint = material.convert(materialCenter, to: buttonSuperview)
+        for button in buttons {
+            let icon = try XCTUnwrap(button.subviews.first { $0 is SettingsIconTile })
+            let hitPoint = icon.convert(
+                NSPoint(x: icon.bounds.midX, y: icon.bounds.midY),
+                to: try XCTUnwrap(button.superview)
+            )
             XCTAssertTrue(button.hitTest(hitPoint) === button)
         }
-        XCTAssertTrue(buttons.allSatisfy { button in
-            button.subviews.compactMap { $0 as? NSTextField }.count == 1
-        })
-        XCTAssertEqual(iconViews[0].contentTintColor, .selectedControlTextColor)
-        assertAccentTint(iconTintViews[0], alpha: 0.82)
-        assertAccentTint(buttons[0], alpha: 0.20)
-        XCTAssertEqual(iconViews[1].contentTintColor, .secondaryLabelColor)
         XCTAssertTrue(buttons.allSatisfy { $0.accessibilityRole() == .radioButton })
         XCTAssertEqual(buttons.map(\.state), [.on, .off, .off, .off, .off])
         XCTAssertTrue(buttons.allSatisfy { $0.frame.width > $0.frame.height })
@@ -473,10 +413,6 @@ final class SettingsWindowTests: XCTestCase {
         ))
         buttons[0].keyDown(with: downArrow)
         XCTAssertEqual(buttons.map(\.state), [.off, .on, .off, .off, .off])
-        XCTAssertEqual(iconViews[0].contentTintColor, .secondaryLabelColor)
-        XCTAssertEqual(iconViews[1].contentTintColor, .selectedControlTextColor)
-        assertAccentTint(iconTintViews[1], alpha: 0.82)
-        assertAccentTint(buttons[1], alpha: 0.20)
         XCTAssertNil(buttons[0].layer?.backgroundColor)
         XCTAssertNotNil(buttons[1].layer?.backgroundColor)
         XCTAssertTrue(buttons[1].acceptsFirstResponder)
@@ -1026,33 +962,60 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertTrue(errors.first?.1.contains("expected") == true)
     }
 
-    func testFontPanelChangeAndWindowCleanup() async throws {
+    func testFontMenusSaveTheFontAndUpdateThePreview() async throws {
         defaults.register(defaults: SettingsKeys.defaults)
-        let store = WorkspaceStore(root: root)
-        _ = try await store.load()
-        let controller = SettingsWindowController(
-            store: store,
-            shortcutService: ShortcutServiceStub(currentShortcut: nil),
-            defaults: defaults,
-            convertFont: { _ in NSFont(name: "Menlo", size: 19)! }
+        let controller = try await makeController(
+            shortcutService: ShortcutServiceStub(currentShortcut: nil)
         )
         controller.present()
-        let buttons = allSubviews(of: try XCTUnwrap(controller.window?.contentView))
-            .compactMap { $0 as? NSButton }
+        defer { controller.close() }
+        let family = try settingsPopUp("editor-font-family", in: controller)
+        let size = try settingsPopUp("editor-font-size", in: controller)
+        let preview = try settingsLabel(identifier: "editor-font-preview", in: controller)
+        XCTAssertEqual(family.titleOfSelectedItem, "American Typewriter")
+        XCTAssertEqual(size.selectedTag(), 14)
 
-        let selected = try XCTUnwrap(NSFont(name: "Menlo", size: 19))
-        controller.changeFont(nil)
-        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).fontName, selected.fontName)
-        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).pointSize, 19)
+        family.selectItem(withTitle: "Menlo")
+        XCTAssertTrue(family.sendAction(family.action, to: family.target))
+        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).fontName, "Menlo-Regular")
+        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).pointSize, 14)
 
-        try XCTUnwrap(buttons.first {
-            $0.identifier?.rawValue == "change-font"
-        }).performClick(nil)
-        XCTAssertTrue(NSFontManager.shared.target === controller)
+        size.selectItem(withTag: 20)
+        XCTAssertTrue(size.sendAction(size.action, to: size.target))
+        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).fontName, "Menlo-Regular")
+        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).pointSize, 20)
+        XCTAssertEqual(preview.font?.fontName, "Menlo-Regular")
+        XCTAssertEqual(preview.font?.pointSize, 20)
 
-        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
-        XCTAssertNil(NSFontManager.shared.target)
-        controller.close()
+        family.selectItem(withTitle: "System")
+        XCTAssertTrue(family.sendAction(family.action, to: family.target))
+        XCTAssertEqual(SettingsKeys.editorFont(in: defaults), .systemFont(ofSize: 20))
+        XCTAssertEqual(family.titleOfSelectedItem, "System")
+    }
+
+    func testChangingOnlyTheSizeKeepsACustomFace() async throws {
+        defaults.register(defaults: SettingsKeys.defaults)
+        defaults.set("Menlo-Bold", forKey: SettingsKeys.fontName)
+        defaults.set(17.0, forKey: SettingsKeys.fontSize)
+        let controller = try await makeController(
+            shortcutService: ShortcutServiceStub(currentShortcut: nil)
+        )
+        controller.present()
+        defer { controller.close() }
+        let size = try settingsPopUp("editor-font-size", in: controller)
+        XCTAssertEqual(size.selectedTag(), 17, "a size outside the standard list stays selected")
+
+        size.selectItem(withTag: 24)
+        XCTAssertTrue(size.sendAction(size.action, to: size.target))
+        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).fontName, "Menlo-Bold")
+        XCTAssertEqual(SettingsKeys.editorFont(in: defaults).pointSize, 24)
+    }
+
+    private func settingsPopUp(
+        _ identifier: String,
+        in controller: SettingsWindowController
+    ) throws -> NSPopUpButton {
+        try XCTUnwrap(try settingsButton(identifier: identifier, in: controller) as? NSPopUpButton)
     }
 
     private func makeController(
@@ -1130,26 +1093,6 @@ final class SettingsWindowTests: XCTestCase {
             isARepeat: false,
             keyCode: keyCode
         ))
-    }
-
-    private func assertAccentTint(
-        _ view: NSView,
-        alpha: CGFloat,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        var expected: CGColor?
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            expected = NSColor.controlAccentColor
-                .withAlphaComponent(alpha)
-                .cgColor
-        }
-        guard let cgColor = view.layer?.backgroundColor,
-              let expected else {
-            XCTFail("Expected an accent layer color", file: file, line: line)
-            return
-        }
-        XCTAssertEqual(cgColor, expected, file: file, line: line)
     }
 
     private func allSubviews(of view: NSView) -> [NSView] {

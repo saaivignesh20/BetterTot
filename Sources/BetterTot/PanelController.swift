@@ -43,12 +43,26 @@ final class ScratchpadPanel: NSPanel {
     var canSwitchPads: (() -> Bool)?
     var onToggleCheckbox: (() -> Bool)?
     var onToggleInlineStyle: ((MarkdownInlineStyle) -> Bool)?
+    var onToggleCommandBar: (() -> Void)?
+    var onCommandBarKey: ((NSEvent) -> Bool)?
     var onOpenSettings: (() -> Void)?
     var onClose: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, commandBarHandles(event) { return }
+        super.sendEvent(event)
+    }
+
+    private func commandBarHandles(_ event: NSEvent) -> Bool {
+        // While composing text, Return and Escape belong to the input method.
+        if (firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+        return onCommandBarKey?(event) ?? false
+    }
 
     // ponytail: accessory app has no menu bar, so standard edit key equivalents
     // are routed by hand here; replace with a real main menu when settings land.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if commandBarHandles(event) { return true }
         let shortcutModifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
         let modifiers = event.modifierFlags.intersection(shortcutModifiers)
         if event.keyCode == 36,
@@ -66,13 +80,14 @@ final class ScratchpadPanel: NSPanel {
                 return true
             }
         }
-        if modifiers == .command,
+        if modifiers == .command || modifiers == [.command, .shift],
            let key = event.charactersIgnoringModifiers?.lowercased() {
             let style: MarkdownInlineStyle?
-            switch key {
-            case "b": style = .bold
-            case "i": style = .italic
-            case "u": style = .underline
+            switch (key, modifiers == .command) {
+            case ("b", true): style = .bold
+            case ("i", true): style = .italic
+            case ("u", true): style = .underline
+            case ("x", false): style = .strikethrough
             default: style = nil
             }
             if let style {
@@ -105,6 +120,7 @@ final class ScratchpadPanel: NSPanel {
             let action = shift ? Selector(("redo:")) : Selector(("undo:"))
             return NSApp.sendAction(action, to: nil, from: self)
         case "p": onTogglePin?(); return true
+        case "k" where !shift && !option && !control: onToggleCommandBar?(); return true
         case ",": onOpenSettings?(); return true
         case "w" where !shift && !option && !control:
             onClose?()
@@ -125,6 +141,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
     let textView: NSTextView
     private let scrollView: NSScrollView
     private let content: PanelContentView
+    private let assistant: (any NoteAssistant)?
+    private(set) var commandBar: CommandBarModel?
 
     private var pads: [PadMetadata]
     private var selectedIndex: Int
@@ -149,7 +167,6 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
     }
     var currentSourceText: String { checkboxEditor.sourceText }
     var currentPlainText: String { checkboxEditor.plainText }
-    var currentVisibleText: String { checkboxEditor.visibleText }
     var padMetadata: [PadMetadata] { Array(pads.prefix(WorkspaceMetadata.padCount)) }
     var restorablePadCount: Int { pads.count }
 
@@ -157,8 +174,10 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         statusItem: NSStatusItem,
         store: WorkspaceStore,
         snapshot: WorkspaceSnapshot,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        assistant: (any NoteAssistant)? = NoteAssistants.onDevice()
     ) {
+        self.assistant = assistant
         self.statusItem = statusItem
         self.store = store
         self.defaults = defaults
@@ -175,6 +194,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         textView.isRichText = false
         textView.allowsUndo = true
         textView.textContainerInset = NSSize(width: 12, height: 12)
+        // The font is a setting, so the system font panel must not follow the caret.
+        textView.usesFontPanel = false
         textView.drawsBackground = false
         textView.textColor = .labelColor
         scrollView.drawsBackground = false
@@ -182,7 +203,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         content = PanelContentView(
             scrollView: scrollView,
             pads: Array(pads.prefix(WorkspaceMetadata.padCount)),
-            selectedIndex: selectedIndex
+            selectedIndex: selectedIndex,
+            canAskAI: assistant != nil
         )
 
         panel = ScratchpadPanel(
@@ -194,7 +216,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.level = .floating
@@ -218,6 +240,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         content.onToggleBulletedList = { [weak self] in self?.toggleList(.bulleted) }
         content.onToggleNumberedList = { [weak self] in self?.toggleList(.numbered) }
         content.onToggleCheckboxList = { [weak self] in self?.toggleList(.checkbox) }
+        content.onToggleCommandBar = { [weak self] in self?.toggleCommandBar() }
         textView.delegate = self
         editor.textView.onCheckboxActivation = { [weak self] location in
             _ = self?.toggleCheckbox(atUTF16Location: location, markerHitOnly: true)
@@ -228,11 +251,17 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
             guard let self else { return false }
             return !self.textView.hasMarkedText() && !self.writingToolsInteractionIsActive
         }
-        panel.onToggleCheckbox = { [weak self] in self?.toggleCurrentCheckbox() ?? false }
+        panel.onToggleCheckbox = { [weak self] in
+            guard let self, commandBar == nil else { return false }
+            return toggleCurrentCheckbox()
+        }
         panel.onToggleInlineStyle = { [weak self] style in
-            guard let self, !writingToolsInteractionIsActive else { return false }
+            guard let self, !writingToolsInteractionIsActive,
+                  commandBar == nil else { return false }
             return checkboxEditor.toggleInlineStyle(style)
         }
+        panel.onToggleCommandBar = { [weak self] in self?.toggleCommandBar() }
+        panel.onCommandBarKey = { [weak self] event in self?.commandBar?.handle(event) ?? false }
         panel.onOpenSettings = { [weak self] in self?.openSettings() }
         panel.onClose = { [weak self] in self?.dismiss(reason: .explicitClose) }
         applySettings()
@@ -262,7 +291,6 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
 
     func applySettings() {
         let font = SettingsKeys.editorFont(in: defaults)
-        content.setStatisticsVisible(defaults.bool(forKey: SettingsKeys.showStatistics))
         textView.font = font
         if let checkboxTextView = textView as? CheckboxTextView {
             checkboxTextView.updateCheckboxPresentation(
@@ -355,6 +383,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
             content.updateSelection(index: selectedIndex)
             return
         }
+        closeCommandBar()
         persistCurrentPadUIState()
         commitCurrentPadNow()
         selectedIndex = index
@@ -393,7 +422,6 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
             baseFont: SettingsKeys.editorFont(in: defaults),
             tintColor: PanelContentView.padColor(for: pad)
         )
-        content.updateTextStatistics(checkboxEditor.visibleText)
         content.updateSaveState(saveStates[pad.id] ?? .saved)
         let sourceSelection = NSRange(
             location: pad.selection.utf16Location,
@@ -505,6 +533,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         persistCurrentPadUIState()
         commitCurrentPadNow()
         removeMouseMonitors()
+        closeCommandBar()
         panel.orderOut(nil)
         updateStatusItemAppearance(visible: false)
     }
@@ -513,11 +542,110 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         guard let button = statusItem.button else { return }
         (button.cell as? NSButtonCell)?.showsStateBy = .changeBackgroundCellMask
         button.state = visible ? .on : .off
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 6
-        button.layer?.backgroundColor = visible
-            ? NSColor.labelColor.withAlphaComponent(0.16).cgColor
-            : nil
+        button.highlight(visible)
+        // A click clears the highlight after its action returns, so set it again.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            statusItem.button?.highlight(panel.isVisible)
+        }
+    }
+
+    // MARK: - Command bar
+
+    func toggleCommandBar() {
+        guard commandBar == nil else {
+            closeCommandBar()
+            return
+        }
+        guard !writingToolsInteractionIsActive else { return }
+        let selection = textView.selectedRange()
+        let source = currentSourceText as NSString
+        let focus = selection.length > 0
+            ? source.substring(with: checkboxEditor.sourceRange(forDisplayRange: selection))
+            : source as String
+        let model = CommandBarModel(
+            notes: padMetadata.enumerated().map { index, pad in
+                CommandBarModel.Note(
+                    title: Self.title(of: pad),
+                    text: index == selectedIndex ? source as String : texts[pad.id] ?? "",
+                    color: PanelContentView.padColor(for: pad),
+                    open: { [weak self] in self?.openNote(at: index, selecting: $0) }
+                )
+            },
+            actions: commandBarActions(),
+            assistant: assistant,
+            focusTitle: selection.length > 0 ? "Selection" : "This Note",
+            focusNote: AssistantNote(
+                title: Self.title(of: pads[selectedIndex]),
+                text: focus.trimmingCharacters(in: .whitespacesAndNewlines)
+            ),
+            render: { [weak self] in
+                self?.checkboxEditor.attributedPresentation(for: $0) ?? NSAttributedString(string: $0)
+            },
+            insert: { [weak self] in self?.insertAnswer($0) },
+            close: { [weak self] in self?.closeCommandBar() }
+        )
+        commandBar = model
+        content.showCommandBar(model)
+    }
+
+    private func closeCommandBar() {
+        guard let commandBar else { return }
+        commandBar.clearAnswer()
+        self.commandBar = nil
+        content.hideCommandBar()
+        panel.makeFirstResponder(textView)
+    }
+
+    private static func title(of pad: PadMetadata) -> String {
+        pad.name ?? pad.defaultName
+    }
+
+    private func commandBarActions() -> [CommandBarModel.Item] {
+        func action(
+            _ title: String,
+            _ symbol: String,
+            _ keys: [String] = [],
+            run: @escaping (PanelController) -> Void
+        ) -> CommandBarModel.Item {
+            CommandBarModel.Item(
+                title: title,
+                icon: .symbol(symbol),
+                keys: keys
+            ) { [weak self] in
+                guard let self else { return }
+                closeCommandBar()
+                run(self)
+            }
+        }
+        return [
+            action("Bulleted List", "list.bullet") { $0.toggleList(.bulleted) },
+            action("Numbered List", "list.number") { $0.toggleList(.numbered) },
+            action("Checklist", "checklist") { $0.toggleList(.checkbox) },
+            action("Copy Note", "doc.on.doc", ["⇧", "⌘", "C"]) { $0.handle(.copyAll) },
+            action(isPinned ? "Unpin Panel" : "Pin Panel", "pin", ["⌘", "P"]) { $0.togglePin() },
+            action("Clear Note", "trash", ["⇧", "⌘", "⌫"]) { $0.handle(.clear) },
+            action("Settings", "gearshape", ["⌘", ","]) { $0.openSettings() },
+        ]
+    }
+
+    private func openNote(at index: Int, selecting search: String) {
+        closeCommandBar()
+        switchToPad(at: index)
+        guard !search.isEmpty else { return }
+        let match = (textView.string as NSString).range(of: search, options: .caseInsensitive)
+        guard match.location != NSNotFound else { return }
+        textView.setSelectedRange(match)
+        textView.scrollRangeToVisible(match)
+    }
+
+    private func insertAnswer(_ answer: String) {
+        guard textView.isEditable, !writingToolsInteractionIsActive else { return }
+        closeCommandBar()
+        applyToCurrentPad(answer, replacing: false)
+        let end = NSRange(location: textView.attributedString().length, length: 0)
+        textView.setSelectedRange(end)
+        textView.scrollRangeToVisible(end)
     }
 
     private func togglePin() {
@@ -671,10 +799,7 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
     // MARK: - Persistence (journal per change, 200 ms debounced commit)
 
     func textDidChange(_ notification: Notification) {
-        if writingToolsInteractionIsActive {
-            content.updateTextStatistics(currentVisibleText)
-            return
-        }
+        if writingToolsInteractionIsActive { return }
         recordCurrentEditorChange()
     }
 
@@ -722,7 +847,6 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         let revision = (revisions[id] ?? 0) + 1
         revisions[id] = revision
         saveStates[id] = .saving
-        content.updateTextStatistics(currentVisibleText)
         content.updateSaveState(.saving)
         let key = PersistenceRevision(padID: id, revision: revision)
         let journalTask = Task { [store] in
@@ -1138,6 +1262,9 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             if textView.hasMarkedText() { return false }
+            if textView === self.textView {
+                checkboxEditor.moveCaretPastTrailingHiddenSyntax()
+            }
             return handleAutomaticListReturn(in: textView)
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {

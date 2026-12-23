@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 enum PanelSaveState: Equatable {
     case saving
@@ -69,20 +70,31 @@ final class PadDotButton: NSButton {
     }
 
     private func updatePresentation() {
-        let symbol = isSelectedPad ? "circle.fill" : "circle"
-        let configuration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-        image = NSImage(
-            systemSymbolName: symbol,
-            accessibilityDescription: dotDescription
-        )?.withSymbolConfiguration(configuration)
-        image?.accessibilityDescription = dotDescription
+        let color = dotColor
+        let selected = isSelectedPad
+        // Drawn on demand so the color follows light and dark mode.
+        let dot = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { bounds in
+            color.setFill()
+            NSBezierPath(ovalIn: bounds.insetBy(dx: 4.5, dy: 4.5)).fill()
+            if selected {
+                color.setStroke()
+                let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
+                ring.lineWidth = 1.75
+                ring.stroke()
+            }
+            return true
+        }
+        dot.accessibilityDescription = dotDescription
+        image = dot
         toolTip = dotDescription
         setAccessibilityLabel(dotDescription)
-        setAccessibilityValue(isSelectedPad ? "Selected" : "Not selected")
+        setAccessibilityValue(selected ? "Selected" : "Not selected")
     }
 }
 
-final class PanelContentView: NSVisualEffectView {
+final class PanelContentView: NSView {
+    static let cornerRadius: CGFloat = 20
+
     let closeButton: NSButton
     let padButtons: [PadDotButton]
     let pinButton: NSButton
@@ -90,11 +102,12 @@ final class PanelContentView: NSVisualEffectView {
     let bulletedListButton: NSButton
     let numberedListButton: NSButton
     let checkboxListButton: NSButton
-    let countsLabel = NSTextField(labelWithString: "")
+    let askButton: NSButton
     let saveIndicatorHost = NSView()
     let saveProgressIndicator = NSProgressIndicator()
     let saveIssueImageView = NSImageView()
-    private var chromeViews: [NSView] = []
+    private(set) var commandBar: NSView?
+    private let readableFill: ReadableFillView
 
     var onClose: (() -> Void)?
     var onSelectPad: ((Int) -> Void)?
@@ -103,14 +116,16 @@ final class PanelContentView: NSVisualEffectView {
     var onToggleBulletedList: (() -> Void)?
     var onToggleNumberedList: (() -> Void)?
     var onToggleCheckboxList: (() -> Void)?
+    var onToggleCommandBar: (() -> Void)?
 
     init(
         scrollView: NSScrollView,
         pads: [PadMetadata],
-        selectedIndex: Int
+        selectedIndex: Int,
+        canAskAI: Bool
     ) {
         closeButton = Self.toolbarButton(
-            symbol: "xmark.circle",
+            symbol: "xmark",
             label: "Close",
             identifier: "panel-close"
         )
@@ -141,14 +156,22 @@ final class PanelContentView: NSVisualEffectView {
             identifier: "panel-checkbox-list"
         )
 
+        askButton = PanelButton()
+        askButton.identifier = NSUserInterfaceItemIdentifier("panel-command-bar")
+        let askHint = NSHostingView(rootView: HStack(spacing: 6) {
+            Image(systemName: canAskAI ? "sparkles" : "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+            Text(canAskAI ? "Ask AI" : "Search").font(.system(size: 11, weight: .semibold))
+            Keycaps(keys: ["⌘K"])
+        }.fixedSize())
+        (askButton as? PanelButton)?.embed(askHint)
+        askButton.toolTip = canAskAI ? "Ask AI or search" : "Search notes and commands"
+        askButton.setAccessibilityLabel(canAskAI ? "Ask AI" : "Search")
+        let editorArea = EdgeFadeView(content: scrollView)
+
+        let root = NSStackView()
+        readableFill = ReadableFillView(content: root)
         super.init(frame: .zero)
-        material = .popover
-        blendingMode = .behindWindow
-        state = .active
-        wantsLayer = true
-        layer?.cornerRadius = 14
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
 
         closeButton.target = self
         closeButton.action = #selector(closePressed)
@@ -162,17 +185,12 @@ final class PanelContentView: NSVisualEffectView {
         numberedListButton.action = #selector(numberedListPressed)
         checkboxListButton.target = self
         checkboxListButton.action = #selector(checkboxListPressed)
+        askButton.target = self
+        askButton.action = #selector(commandBarPressed)
         for button in padButtons {
             button.target = self
             button.action = #selector(padPressed(_:))
         }
-
-        countsLabel.identifier = NSUserInterfaceItemIdentifier("panel-counts")
-        countsLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        countsLabel.textColor = .secondaryLabelColor
-        countsLabel.alignment = .left
-        countsLabel.lineBreakMode = .byTruncatingTail
-        countsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         saveIndicatorHost.identifier = NSUserInterfaceItemIdentifier("panel-save-status")
         saveIndicatorHost.translatesAutoresizingMaskIntoConstraints = false
@@ -211,7 +229,7 @@ final class PanelContentView: NSVisualEffectView {
         let padStack = NSStackView(views: padButtons)
         padStack.orientation = .horizontal
         padStack.alignment = .centerY
-        padStack.spacing = 3
+        padStack.spacing = 0
         padStack.setAccessibilityLabel("Scratchpads")
 
         let leftSpacer = Self.flexibleSpacer()
@@ -226,14 +244,13 @@ final class PanelContentView: NSVisualEffectView {
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 6
-        header.edgeInsets = NSEdgeInsets(top: 2, left: 8, bottom: 2, right: 8)
+        header.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 0, right: 8)
         header.identifier = NSUserInterfaceItemIdentifier("panel-header")
-        header.wantsLayer = true
         header.setAccessibilityLabel("Panel controls")
 
         let footerSpacer = Self.flexibleSpacer()
         let footer = NSStackView(views: [
-            countsLabel,
+            askButton,
             saveIndicatorHost,
             footerSpacer,
             bulletedListButton,
@@ -243,55 +260,80 @@ final class PanelContentView: NSVisualEffectView {
         ])
         footer.orientation = .horizontal
         footer.alignment = .centerY
-        footer.spacing = 6
-        footer.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        footer.spacing = 0
+        footer.setCustomSpacing(6, after: askButton)
+        footer.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
         footer.identifier = NSUserInterfaceItemIdentifier("panel-footer")
-        footer.wantsLayer = true
-        let topSeparator = Self.separator()
-        let bottomSeparator = Self.separator()
-        let root = NSStackView(views: [
-            header,
-            topSeparator,
-            scrollView,
-            bottomSeparator,
-            footer,
-        ])
+        let footerLine = NSHostingView(rootView: Hairline())
+        let footerFill = NSHostingView(rootView: FooterFill())
+        footerFill.frame = footer.bounds
+        footerFill.autoresizingMask = [.width, .height]
+        footer.addSubview(footerFill, positioned: .below, relativeTo: nil)
+        root.setViews(
+            [header, editorArea, footerLine, footer],
+            in: .top
+        )
         root.orientation = .vertical
         root.alignment = .width
         root.spacing = 0
-        root.translatesAutoresizingMaskIntoConstraints = false
+        root.identifier = NSUserInterfaceItemIdentifier("panel-root")
 
-        addSubview(root)
+        // Without this clip, the glass draws a shadow into the window's square corners
+        // and the window shadow follows that square.
+        wantsLayer = true
+        layer?.cornerRadius = Self.cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+
+        // The note sits on top of the glass, not in its `contentView`, where the glass
+        // adds a soft glow around every letter.
+        for layer in [Self.makeSurface(), readableFill] {
+            layer.frame = bounds
+            layer.autoresizingMask = [.width, .height]
+            addSubview(layer)
+        }
         NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: topAnchor),
-            root.leadingAnchor.constraint(equalTo: leadingAnchor),
-            root.trailingAnchor.constraint(equalTo: trailingAnchor),
-            root.bottomAnchor.constraint(equalTo: bottomAnchor),
-            header.heightAnchor.constraint(equalToConstant: 36),
-            footer.heightAnchor.constraint(equalToConstant: 34),
+            header.heightAnchor.constraint(equalToConstant: 44),
+            footer.heightAnchor.constraint(equalToConstant: 40),
             leftSpacer.widthAnchor.constraint(equalTo: rightSpacer.widthAnchor),
         ])
-        chromeViews = [header, footer]
-        updateAppearance()
 
         updateSelection(index: selectedIndex)
         updatePinned(false)
-        updateTextStatistics("")
         updateSaveState(.saved)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
+    func showCommandBar(_ model: CommandBarModel) {
+        // The answer's height depends on its width, so the box needs a definite one.
+        let inset: CGFloat = 6
+        let bar = NSHostingView(
+            rootView: CommandBar(model: model).frame(width: bounds.width - 2 * inset)
+        )
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.centerXAnchor.constraint(equalTo: centerXAnchor),
+            // Covers the footer row, so an empty box hides none of the note.
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset),
+        ])
+        commandBar = bar
+        // Builds the search field now, so the next key goes to it and not to the note.
+        bar.layoutSubtreeIfNeeded()
+    }
+
+    func hideCommandBar() {
+        commandBar?.removeFromSuperview()
+        commandBar = nil
     }
 
     func updateSelection(index: Int) {
         for button in padButtons {
             button.isSelectedPad = button.padIndex == index
         }
+        updateTint()
     }
 
     func updatePads(_ pads: [PadMetadata]) {
@@ -301,6 +343,7 @@ final class PanelContentView: NSVisualEffectView {
                 button.update(with: pad)
             }
         }
+        updateTint()
     }
 
     func updatePinned(_ pinned: Bool) {
@@ -310,24 +353,6 @@ final class PanelContentView: NSVisualEffectView {
         pinButton.toolTip = label
         pinButton.setAccessibilityLabel("\(label) panel")
         pinButton.setAccessibilityValue(pinned ? "Pinned" : "Not pinned")
-    }
-
-    func updateTextStatistics(_ text: String) {
-        let lines = text.isEmpty ? 0 : text.reduce(1) { count, character in
-            count + (character == "\n" ? 1 : 0)
-        }
-        var words = 0
-        text.enumerateSubstrings(
-            in: text.startIndex..<text.endIndex,
-            options: [.byWords, .substringNotRequired]
-        ) { _, _, _, _ in
-            words += 1
-        }
-        countsLabel.stringValue = "\(lines) lines · \(words) words · \(text.count) chars"
-    }
-
-    func setStatisticsVisible(_ visible: Bool) {
-        countsLabel.isHidden = !visible
     }
 
     func updateSaveState(_ state: PanelSaveState) {
@@ -385,19 +410,21 @@ final class PanelContentView: NSVisualEffectView {
         onToggleCheckboxList?()
     }
 
+    @objc private func commandBarPressed() {
+        onToggleCommandBar?()
+    }
+
     private static func toolbarButton(
         symbol: String,
         label: String,
         identifier: String
     ) -> NSButton {
         let image = symbolImage(symbol, label: label)
-        let button = NSButton(image: image, target: nil, action: nil)
+        let button = PanelButton()
+        button.image = image
         button.identifier = NSUserInterfaceItemIdentifier(identifier)
         button.imagePosition = .imageOnly
         button.imageScaling = .scaleNone
-        button.isBordered = false
-        button.refusesFirstResponder = true
-        button.contentTintColor = .secondaryLabelColor
         button.toolTip = label
         button.setAccessibilityLabel(label)
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -411,11 +438,11 @@ final class PanelContentView: NSVisualEffectView {
     private static func symbolImage(
         _ symbol: String,
         label: String,
-        pointSize: CGFloat = 17
+        pointSize: CGFloat = 14
     ) -> NSImage {
         let configuration = NSImage.SymbolConfiguration(
             pointSize: pointSize,
-            weight: .regular
+            weight: .medium
         )
         return NSImage(
             systemSymbolName: symbol,
@@ -430,38 +457,160 @@ final class PanelContentView: NSVisualEffectView {
         return spacer
     }
 
-    private static func separator() -> NSBox {
-        let separator = NSBox()
-        separator.boxType = .separator
-        return separator
+    /// Liquid Glass on macOS 26 and later, the popover material before that.
+    private static func makeSurface() -> NSView {
+        #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                let glass = NSGlassEffectView()
+                glass.cornerRadius = cornerRadius
+                return glass
+            }
+        #endif
+        let material = NSVisualEffectView()
+        material.material = .popover
+        material.blendingMode = .behindWindow
+        material.state = .active
+        material.wantsLayer = true
+        material.layer?.cornerRadius = cornerRadius
+        material.layer?.cornerCurve = .continuous
+        material.layer?.masksToBounds = true
+        return material
     }
 
-    private func updateAppearance() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            layer?.backgroundColor = dark
-                ? nil
-                : NSColor(
-                    srgbRed: 0.93,
-                    green: 0.96,
-                    blue: 0.99,
-                    alpha: 0.52
-                ).cgColor
-            let chromeColor = dark
-                ? NSColor.black.withAlphaComponent(0.16)
-                : NSColor(
-                    srgbRed: 0.79,
-                    green: 0.84,
-                    blue: 0.90,
-                    alpha: 0.58
-                )
-            chromeViews.forEach { $0.layer?.backgroundColor = chromeColor.cgColor }
-            layer?.borderColor = NSColor.separatorColor.cgColor
-            layer?.borderWidth = 1
-        }
+    private func updateTint() {
+        readableFill.padColor = padButtons.first(where: \.isSelectedPad)?.dotColor
     }
 
     static func padColor(for pad: PadMetadata) -> NSColor {
         pad.resolvedColorIdentifier.color
+    }
+}
+
+/// A round button without a border that fills on hover, in the text color at 10%.
+final class PanelButton: NSButton {
+    private var isHovering = false {
+        didSet { needsDisplay = true }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        refusesFirstResponder = true
+        contentTintColor = .secondaryLabelColor
+        wantsLayer = true
+        layer?.cornerRadius = 14
+        translatesAutoresizingMaskIntoConstraints = false
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+            owner: self
+        ))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Uses `content` as the button's face.
+    func embed(_ content: NSView) {
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 28),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            content.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override var isHighlighted: Bool {
+        didSet { needsDisplay = true }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovering = false
+    }
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        let alpha = isHighlighted ? 0.18 : isHovering ? 0.1 : 0
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+        }
+    }
+}
+
+/// A translucent fill over the glass that keeps text readable on any wallpaper, with a
+/// hint of the pad's color. `NSGlassEffectView.tintColor` cannot do this: a stronger
+/// white tint makes light glass darker.
+private final class ReadableFillView: NSView {
+    var padColor: NSColor? {
+        didSet { needsDisplay = true }
+    }
+
+    init(content: NSView) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = PanelContentView.cornerRadius
+        layer?.cornerCurve = .continuous
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        let base = NSColor.textBackgroundColor
+        let color = padColor.flatMap { base.blended(withFraction: 0.05, of: $0) } ?? base
+        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.2).cgColor
+        layer?.borderWidth = 1
+        layer?.backgroundColor = color.withAlphaComponent(opaque ? 1 : 0.4).cgColor
+    }
+}
+
+/// Fades the note out at its top and bottom edges, where it scrolls under the controls.
+private final class EdgeFadeView: NSView {
+    private let fade = CAGradientLayer()
+
+    init(content: NSView) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        fade.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
+        layer?.mask = fade
+        content.frame = bounds
+        content.autoresizingMask = [.width, .height]
+        addSubview(content)
+        setContentHuggingPriority(.defaultLow, for: .vertical)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let edge = NSNumber(value: Double(min(0.5, 10 / max(bounds.height, 1))))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = bounds
+        fade.locations = [0, edge, NSNumber(value: 1 - edge.doubleValue), 1]
+        CATransaction.commit()
     }
 }

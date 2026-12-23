@@ -6,7 +6,6 @@ enum SettingsKeys {
     static let smartQuotes = "smartQuotes"
     static let smartDashes = "smartDashes"
     static let writingTools = "writingTools"
-    static let showStatistics = "showStatistics"
     static let fontName = "editorFontName"
     static let fontSize = "editorFontSize"
     static let globalShortcut = "globalShortcut"
@@ -32,7 +31,8 @@ enum SettingsKeys {
     }
 
     static func save(_ font: NSFont, to defaults: UserDefaults = .standard) {
-        defaults.set(font.fontName, forKey: fontName)
+        // System font names are private and cannot be loaded again, so save none.
+        defaults.set(font.fontName.hasPrefix(".") ? "" : font.fontName, forKey: fontName)
         defaults.set(Double(font.pointSize), forKey: fontSize)
     }
 
@@ -63,7 +63,6 @@ enum SettingsKeys {
         smartQuotes: false,
         smartDashes: false,
         writingTools: false,
-        showStatistics: true,
         fontName: "AmericanTypewriter",
         fontSize: 14.0,
     ]
@@ -74,7 +73,7 @@ enum SettingsKeys {
 
     static func editorFont(in defaults: UserDefaults) -> NSFont {
         let size = defaults.double(forKey: fontSize)
-        if let name = defaults.string(forKey: fontName),
+        if let name = defaults.string(forKey: fontName), !name.isEmpty,
            let font = NSFont(name: name, size: size) {
             return font
         }
@@ -84,7 +83,7 @@ enum SettingsKeys {
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    private static let contentSize = NSSize(width: 800, height: 460)
+    private static let contentSize = SettingsContentView.size
     private static let idleUpdateStatus =
         "Updates are checked automatically. You can also check now."
 
@@ -96,7 +95,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let setLaunchAtLogin: @MainActor (Bool) throws -> Void
     private let openURL: @MainActor (URL) -> Void
     private let showError: @MainActor (String, String) -> Void
-    private let convertFont: @MainActor (NSFont) -> NSFont
     private let checkForUpdates: @MainActor () async throws -> UpdateCheckOutcome
     private let currentVersion: String
     private let currentBuild: String
@@ -135,9 +133,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             alert.informativeText = details
             alert.runModal()
         },
-        convertFont: @escaping @MainActor (NSFont) -> NSFont = {
-            NSFontManager.shared.convert($0)
-        },
         currentVersion: String? = nil,
         currentBuild: String? = nil,
         checkForUpdates: (@MainActor () async throws -> UpdateCheckOutcome)? = nil
@@ -150,7 +145,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.setLaunchAtLogin = setLaunchAtLogin
         self.openURL = openURL
         self.showError = showError
-        self.convertFont = convertFont
         let resolvedVersion = currentVersion ?? Self.bundleVersion
         self.currentVersion = resolvedVersion
         self.currentBuild = currentBuild ?? Self.bundleBuild
@@ -178,8 +172,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.isOpaque = false
-        window.backgroundColor = .clear
         window.contentMinSize = Self.contentSize
         window.contentMaxSize = Self.contentSize
         window.isMovableByWindowBackground = true
@@ -232,8 +224,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         settingsView.launchAtLogin.action = #selector(launchAtLoginChanged)
         settingsView.shortcutButton.target = self
         settingsView.shortcutButton.action = #selector(recordShortcut)
-        settingsView.fontButton.target = self
-        settingsView.fontButton.action = #selector(showFontPanel)
+        for button in [settingsView.fontFamilyButton, settingsView.fontSizeButton] {
+            button.target = self
+            button.action = #selector(editorFontChanged)
+        }
         settingsView.checkUpdatesButton.target = self
         settingsView.checkUpdatesButton.action = #selector(checkForUpdatesPressed)
         settingsView.viewUpdateButton.target = self
@@ -252,7 +246,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private var preferenceSwitchKeys: [(NSSwitch, String)] {
         [
-            (settingsView.showStatistics, SettingsKeys.showStatistics),
             (settingsView.spellChecking, SettingsKeys.spellChecking),
             (settingsView.smartQuotes, SettingsKeys.smartQuotes),
             (settingsView.smartDashes, SettingsKeys.smartDashes),
@@ -267,9 +260,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         settingsView.shortcutButton.title =
             shortcutService.currentShortcut?.display ?? "None — click to set"
 
-        let font = SettingsKeys.editorFont(in: defaults)
-        settingsView.fontLabel.stringValue =
-            "\(font.displayName ?? font.fontName) \(Int(font.pointSize)) pt"
+        showEditorFont()
         settingsView.currentVersionLabel.stringValue =
             "Version \(currentVersion) (\(currentBuild))"
 
@@ -407,18 +398,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Font and storage
 
-    @objc private func showFontPanel() {
-        let manager = NSFontManager.shared
-        manager.target = self
-        manager.setSelectedFont(SettingsKeys.editorFont(in: defaults), isMultiple: false)
-        manager.orderFrontFontPanel(self)
+    @objc private func editorFontChanged() {
+        let current = SettingsKeys.editorFont(in: defaults)
+        let size = CGFloat(settingsView.fontSizeButton.selectedTag())
+        let family = settingsView.fontFamilyButton.selectedItem?.representedObject as? String
+        // Keep the saved face (for example a bold one) when only the size changes.
+        var font: NSFont? = NSFontManager.shared.convert(current, toSize: size)
+        if let family, family != currentFontFamily {
+            font = EditorFonts.font(family: family, size: size)
+        }
+        if let font { SettingsKeys.save(font, to: defaults) }
+        showEditorFont()
     }
 
-    @objc func changeFont(_ sender: Any?) {
-        let font = convertFont(SettingsKeys.editorFont(in: defaults))
-        SettingsKeys.save(font, to: defaults)
-        settingsView.fontLabel.stringValue =
-            "\(font.displayName ?? font.fontName) \(Int(font.pointSize)) pt"
+    private var currentFontFamily: String? {
+        let font = SettingsKeys.editorFont(in: defaults)
+        return font.fontName.hasPrefix(".") ? EditorFonts.systemFamily : font.familyName
+    }
+
+    private func showEditorFont() {
+        settingsView.showEditorFont(
+            SettingsKeys.editorFont(in: defaults),
+            family: currentFontFamily
+        )
     }
 
     private func backUpNow() {
@@ -597,10 +599,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             availableReleaseURL = nil
             settingsView.setViewUpdateButtonVisible(false)
             setUpdateStatus(Self.idleUpdateStatus, announce: false)
-        }
-        if NSFontManager.shared.target === self {
-            NSFontManager.shared.target = nil
-            NSFontPanel.shared.orderOut(nil)
         }
     }
 }

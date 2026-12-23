@@ -105,6 +105,11 @@ Sources/BetterTot/CheckboxTextView.swift
                                       Markdown projection, native checkbox
                                       attachments, and coordinate mapping
 Sources/BetterTot/PanelView.swift     Panel controls, layout, and status footer
+Sources/BetterTot/CommandBar.swift    SwiftUI command bar and shared key hints
+Sources/BetterTot/CommandBarModel.swift
+                                      Search, actions, and Ask AI state
+Sources/BetterTot/NoteAssistant.swift On-device model access and prompt
+Sources/BetterTot/EditorFonts.swift   Font choices for Settings
 Sources/BetterTot/PadCustomization.swift
                                       Shared pad customization contract and colors
 Sources/BetterTot/PadCustomizationView.swift
@@ -167,8 +172,10 @@ The editor is a borderless, floating, nonactivating `NSPanel` containing:
 
 - A compact header with Close, seven independent colored pad buttons, and Pin.
 - A scrollable plain-text `NSTextView`.
-- A status footer with optional text statistics and local-save state.
-- A native blurred popover background clipped to a continuous rounded silhouette.
+- A footer with Ask AI, local-save state, list controls, and Settings.
+- A one-line ask box that floats over the note, hidden until requested.
+- A Liquid Glass background (`NSGlassEffectView`) on macOS 26 and later, and the
+  popover material on earlier systems.
 
 Panel behavior:
 
@@ -185,14 +192,18 @@ Panel behavior:
   returns beneath the menu-bar item.
 - Opening Settings from an attached panel dismisses the popover first.
 - A compact header contains Close, seven colored scratchpad selectors, and Pin.
-  Inactive selectors are rings and the active selector is filled.
-- A footer shows list controls, optional live line/word/character counts,
-  local-save state (`Saving`, `Saved`, recovery pending, or failure), and
-  Settings. The compact display labels the final count as `chars`.
-- General settings can hide the statistics label without disabling list,
-  save-state, or Settings controls.
-- The panel uses AppKit's active popover material with behind-window blending,
-  preserving native blurred transparency in light and dark appearances.
+  Every selector is a filled dot and the active one has a ring around it.
+- The footer shows Ask AI, local-save state (`Saving`, `Saved`, recovery pending, or
+  failure), list controls, and Settings. It shows no text counts.
+- Colors follow Raycast's recipe and the system appearance: one text color, with
+  60% for secondary text and 10% for lines, keycaps, hover and selection. A 40%
+  text-background fill with a hint of the pad's color sits on the glass, with a 20%
+  outline. The fill is opaque when Reduce Transparency is on.
+- The note sits above the glass, not in its `contentView`, where glass adds a glow
+  around text. The content view clips to the rounded outline; without that clip the
+  glass and window shadows show as a square.
+- Toolbar buttons are round and have no border. They fill on hover.
+- The status item stays highlighted while the panel is open.
 - Clicking the status item is excluded from outside-click handling so one click
   closes an open, unpinned panel without dismissing and reopening it.
 - Clicking AppKit auxiliary panels such as spelling and correction suggestions
@@ -208,10 +219,26 @@ Panel behavior:
 - Return continues plain `- ` lines without changing their marker.
 - Typing `* ` starts bullet mode: the editor renders `• ` while persistence,
   copying, and export retain the portable Markdown `* ` marker.
-- Markdown headings, bold, italic, inline code, and `http`/`https` links receive
-  live native styling. Complete syntax delimiters collapse visually but remain
-  in the underlying plain text for editing, undo, persistence, and export.
+- Markdown headings, bold, italic, strikethrough (`~~`), `<u>` underline,
+  inline code, closed fenced code blocks, `[label](http…)` links, and bare
+  `http`/`https` URLs receive live native styling. Complete syntax delimiters
+  collapse visually but remain in the underlying plain text for editing, undo,
+  persistence, and export. Full Markdown (tables, block quotes, images) is out
+  of scope.
+- Emphasis follows CommonMark delimiter-run rules: styles nest and combine
+  (`***both***`), intraword underscores (`snake_case`) and URLs stay literal,
+  code spans and code blocks are never styled inside, and a backslash escapes
+  ``\ * _ ~ ` # [ ] < >``. A fence styles its block only once it is closed.
+- An edit restyles only the lines it touches, plus lines that enter or leave a
+  fenced code block. The result must match styling the whole pad from scratch.
 - Bold Markdown uses the selected pad color; links retain the system link color.
+  Completed checklist text is dimmed. Inline code sits on a light rounded box
+  sized to its text, not to the line height.
+- Italic text in a font without an italic face uses a slanted version of the same
+  font, not a different font.
+- With no selection, a formatting shortcut styles the next typed text; pressing
+  it again at the end of styled text steps out. Return at the end of a styled
+  line keeps the closing markers on that line.
 - Footer controls toggle bulleted, numbered, or checkbox formatting across the
   current line or selected lines. Numbered lists increment on Return.
 - Checkboxes are persisted and exported as Markdown task-list markers:
@@ -232,6 +259,26 @@ Panel behavior:
   with their text rather than the checkbox gutter.
 - Automatic list handling is disabled while the text view has marked text, so
   Return remains available to the active input method.
+
+### Command Bar and Ask AI
+
+- `Command-K` or the `Ask AI` button opens a one-line glass box in the footer row. The
+  note stays visible. The box grows only to fit an answer (up to 180 points of text)
+  or at most three matches.
+- Return asks AI. Typing also lists matching notes and actions: the Down arrow
+  highlights one and Return then runs it. Opening a note selects the match. Escape
+  goes back one step. While an input method is composing text, those keys belong to it.
+- The button in the box shows what the request is about: `This Note` or the
+  `Selection`, or `All Notes`. Tab switches it. `Command-Return` asks all notes.
+- It uses Apple's on-device `SystemLanguageModel` (macOS 26 or later with Apple
+  Intelligence on). Notes never leave the Mac: never use the Private Cloud
+  Compute model here. Ask AI is hidden when the system has no such model.
+- Notes and the request go in the prompt, never in the instructions, because the
+  model gives instructions priority. Each request uses a new session.
+- The model reads about 4,096 tokens. Longer notes are read part by part, each in its
+  own session, and the found facts go into one final request.
+- An answer changes nothing until the user chooses `Add to Note`, which appends it
+  as one undoable edit. Escape, switching pads, and closing the panel cancel it.
 
 ### Pad Slots
 
@@ -283,6 +330,8 @@ Panel/editor shortcuts:
 | `Shift-Command-C` | Copy entire current pad |
 | `Shift-Command-Delete` | Clear current pad through undoable text editing |
 | `Command-P` | Pin or unpin panel |
+| `Command-K` | Open or close the ask box |
+| `Tab` / `Command-Return` | In the ask box, switch to all notes / ask all notes |
 | `Command-W` | Close an attached or pinned panel |
 | `Command-Return` | Toggle the checkbox on the current line |
 | `Return` | Continue a bullet or checkbox; exit an empty list item |
@@ -299,12 +348,10 @@ line-start and line-end caret navigation in the editor.
 
 Settings are stored in standard app `UserDefaults`.
 
-The settings window uses an `800 × 460` layout with a fixed vertical
-sidebar and five pages:
-`General`, `Pads`, `Editor`, `Storage`, and `Updates`. Each page icon sits in a
-circular material container. The selected icon uses the system accent color
-while inactive icons remain gray; the row itself stays transparent. Switching
-pages does not resize the window or interrupt the scratchpad panel.
+The settings window has a fixed `760 × 540` layout with a full-height sidebar
+and five pages: `General`, `Pads`, `Editor`, `Storage`, and `Updates`. Rows sit in
+rounded groups on an opaque background; glass is only for the sidebar and controls.
+Switching pages does not resize the window or interrupt the scratchpad panel.
 
 Supported settings:
 
@@ -317,7 +364,9 @@ Supported settings:
 - Smart dashes.
 - Apple Writing Tools and Siri, disabled by default and available on compatible
   Macs running macOS 15.1 or later.
-- Editor font name and size.
+- Editor font and size, through two pop-up buttons with a live preview. The app
+  does not use the system font panel: it follows the text under the caret and
+  hides when the app is not active.
 
 Storage is the only backup control surface. It shows iCloud repository health,
 the latest backup date and size, and the deterministic path. It provides

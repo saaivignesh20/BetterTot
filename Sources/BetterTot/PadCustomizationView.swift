@@ -59,10 +59,7 @@ final class PadCustomizationView: NSView, NSTextFieldDelegate {
         nameField.delegate = self
         nameField.target = self
         nameField.action = #selector(commitName)
-        NSLayoutConstraint.activate([
-            nameField.widthAnchor.constraint(equalToConstant: 238),
-            nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 30),
-        ])
+        nameField.widthAnchor.constraint(equalToConstant: 238).isActive = true
 
         padSelectorButtons = pads.map { pad in
             let button = SettingsPadSelectorButton(pad: pad)
@@ -196,7 +193,7 @@ final class PadCustomizationView: NSView, NSTextFieldDelegate {
 
     private func labeledRow(title: String, control: NSView) -> NSView {
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.font = .systemFont(ofSize: 13)
         label.widthAnchor.constraint(equalToConstant: 52).isActive = true
 
         let spacer = NSView()
@@ -208,7 +205,7 @@ final class PadCustomizationView: NSView, NSTextFieldDelegate {
         row.alignment = .centerY
         row.spacing = 10
         row.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         return row
     }
 

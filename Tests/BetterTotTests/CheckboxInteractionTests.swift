@@ -30,6 +30,11 @@ final class CheckboxInteractionTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    /// The default font has no italic face, so its italic is a slanted regular face.
+    private func isItalic(_ font: NSFont) -> Bool {
+        font.fontDescriptor.symbolicTraits.contains(.italic) || font.matrix[2] > 0
+    }
+
     func testCommandReturnTogglesUnicodeAndLegacyCheckboxesWithUndo() {
         let cases = [
             ("☐ Ship release", "☑ Ship release"),
@@ -229,7 +234,7 @@ final class CheckboxInteractionTests: XCTestCase {
 
         XCTAssertGreaterThan(headingFont.pointSize, boldFont.pointSize)
         XCTAssertTrue(boldFont.fontDescriptor.symbolicTraits.contains(.bold))
-        XCTAssertTrue(italicFont.fontDescriptor.symbolicTraits.contains(.italic))
+        XCTAssertTrue(isItalic(italicFont))
         XCTAssertTrue(codeFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
         XCTAssertEqual(
             boldColor,
@@ -246,7 +251,6 @@ final class CheckboxInteractionTests: XCTestCase {
             at: display.range(of: "\u{FFFC}").location,
             effectiveRange: nil
         ))
-        XCTAssertEqual(textView.visibleText, "Heading\nbold italic code link\n☐ task")
         XCTAssertEqual(
             textView.sourceSafeRange(forVisibleSelection: display.range(of: "bold")),
             display.range(of: "**bold**")
@@ -289,7 +293,7 @@ final class CheckboxInteractionTests: XCTestCase {
                     at: contentRange.location,
                     effectiveRange: nil
                 ) as? NSFont)
-                XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.italic))
+                XCTAssertTrue(isItalic(font))
             case "u":
                 XCTAssertEqual(
                     rendered.attribute(
@@ -312,7 +316,7 @@ final class CheckboxInteractionTests: XCTestCase {
         }
     }
 
-    func testCommandBoldAtCaretInsertsMarkdownPair() {
+    func testCommandBoldAtCaretDefersMarkersAndTogglesTyping() throws {
         controller.applyToCurrentPad("Start ", replacing: true)
         checkboxTextView.setSelectedRange(NSRange(location: 6, length: 0))
 
@@ -320,8 +324,103 @@ final class CheckboxInteractionTests: XCTestCase {
             keyCode: 11,
             characters: "b"
         )))
-        XCTAssertEqual(checkboxTextView.sourceText, "Start ****")
-        XCTAssertEqual(checkboxTextView.selectedRange(), NSRange(location: 8, length: 0))
+        XCTAssertEqual(checkboxTextView.sourceText, "Start ")
+
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandKeyEvent(
+            keyCode: 11,
+            characters: "b"
+        )))
+        XCTAssertEqual(checkboxTextView.sourceText, "Start ")
+
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandKeyEvent(
+            keyCode: 11,
+            characters: "b"
+        )))
+        checkboxTextView.insertText(
+            "B",
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        XCTAssertEqual(checkboxTextView.sourceText, "Start **B**")
+        let font = try XCTUnwrap(checkboxTextView.attributedString().attribute(
+            .font,
+            at: 8,
+            effectiveRange: nil
+        ) as? NSFont)
+        XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.bold))
+
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandKeyEvent(
+            keyCode: 11,
+            characters: "b"
+        )))
+        checkboxTextView.insertText(
+            " plain",
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        XCTAssertEqual(checkboxTextView.sourceText, "Start **B** plain")
+    }
+
+    func testCaretFormattingAppliesToTypedTextAndDoesNotLeakAcrossNewline() {
+        controller.applyToCurrentPad("", replacing: true)
+        checkboxTextView.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandKeyEvent(
+            keyCode: 11,
+            characters: "b"
+        )))
+        checkboxTextView.insertText("wo", replacementRange: NSRange(location: NSNotFound, length: 0))
+        checkboxTextView.insertText("rd", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(checkboxTextView.sourceText, "**word**")
+
+        checkboxTextView.insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        checkboxTextView.insertText("plain", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(checkboxTextView.sourceText, "**word**\nplain")
+    }
+
+    func testCommandItalicOnBoldTextAddsItalicInsteadOfStrippingBold() throws {
+        controller.applyToCurrentPad("**both**", replacing: true)
+        let display = checkboxTextView.attributedString().string as NSString
+        checkboxTextView.setSelectedRange(display.range(of: "both"))
+
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandKeyEvent(
+            keyCode: 34,
+            characters: "i"
+        )))
+        XCTAssertEqual(checkboxTextView.sourceText, "***both***")
+
+        let rendered = checkboxTextView.attributedString()
+        let font = try XCTUnwrap(rendered.attribute(
+            .font,
+            at: (rendered.string as NSString).range(of: "both").location,
+            effectiveRange: nil
+        ) as? NSFont)
+        XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.bold))
+        XCTAssertTrue(isItalic(font))
+
+        checkboxTextView.setSelectedRange((rendered.string as NSString).range(of: "both"))
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandKeyEvent(
+            keyCode: 34,
+            characters: "i"
+        )))
+        XCTAssertEqual(checkboxTextView.sourceText, "**both**")
+    }
+
+    func testShiftCommandXTogglesStrikethrough() {
+        controller.applyToCurrentPad("done", replacing: true)
+        checkboxTextView.setSelectedRange(NSRange(location: 0, length: 4))
+
+        XCTAssertTrue(panel.performKeyEquivalent(with: commandKeyEvent(
+            keyCode: 7,
+            characters: "X",
+            modifiers: [.command, .shift]
+        )))
+        XCTAssertEqual(checkboxTextView.sourceText, "~~done~~")
+    }
+
+    func testReturnAtEndOfStyledLineKeepsMarkersOnTheirLine() {
+        controller.applyToCurrentPad("**bold**", replacing: true)
+        checkboxTextView.setSelectedRange(NSRange(location: 6, length: 0))
+
+        checkboxTextView.insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(checkboxTextView.sourceText, "**bold**\n")
     }
 
     func testFormattingShortcutAcceptsWholeLineSelectionWithTrailingNewline() {
@@ -533,11 +632,15 @@ final class CheckboxInteractionTests: XCTestCase {
         )!
     }
 
-    private func commandKeyEvent(keyCode: UInt16, characters: String) -> NSEvent {
+    private func commandKeyEvent(
+        keyCode: UInt16,
+        characters: String,
+        modifiers: NSEvent.ModifierFlags = .command
+    ) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
-            modifierFlags: .command,
+            modifierFlags: modifiers,
             timestamp: 0,
             windowNumber: panel.windowNumber,
             context: nil,

@@ -2,7 +2,7 @@
 
 BetterTot ships as an ad-hoc-signed macOS application in a ZIP and an unsigned
 installer package. Tagged builds are stored as repository-scoped GitHub
-Actions artifacts. A maintainer may also publish the locally verified files to
+Actions artifacts. A maintainer may also publish those verified files to
 GitHub Releases. The automated workflow does not use Apple credentials,
 notarize either artifact, create a GitHub Release, or publish a Homebrew Cask.
 
@@ -18,7 +18,8 @@ notarize either artifact, create a GitHub Release, or publish a Homebrew Cask.
 
 ## Prerequisites
 
-- A compatible Xcode toolchain.
+- Xcode 27 for a full local candidate. Builds made with an SDK older than
+  macOS 26 leave out Liquid Glass and Ask AI.
 - Apache 2.0 `LICENSE` and `NOTICE` files committed.
 - The version in `VERSION` matches `docs/releases/<version>.md`.
 - The full automated suite passes.
@@ -98,15 +99,21 @@ credentials. It intentionally does not create a GitHub Release.
 
 ## Publish the GitHub Release
 
-After the annotated tag is pushed and the tagged workflow succeeds, publish
-the same locally verified ZIP, installer, and checksum with the curated notes:
+After the annotated tag is pushed and the `Tagged Build` workflow succeeds,
+download its artifact, verify it, and publish those files with the curated
+notes:
 
 ```sh
 version="$(tr -d '[:space:]' < VERSION)"
+sha="$(git rev-parse "v$version^{commit}")"
+run="$(gh run list --workflow release.yml --commit "$sha" --limit 1 \
+  --json databaseId --jq '.[0].databaseId')"
+gh run download "$run" --name "BetterTot-v$version-$sha" --dir "dist/tagged-$version"
+scripts/verify-release.sh --version "$version" --directory "dist/tagged-$version"
 gh release create "v$version" \
-  "dist/release/BetterTot-$version.zip" \
-  "dist/release/BetterTot-$version.pkg" \
-  "dist/release/BetterTot-$version.sha256" \
+  "dist/tagged-$version/BetterTot-$version.zip" \
+  "dist/tagged-$version/BetterTot-$version.pkg" \
+  "dist/tagged-$version/BetterTot-$version.sha256" \
   --title "BetterTot $version" \
   --notes-file "docs/releases/$version.md" \
   --verify-tag

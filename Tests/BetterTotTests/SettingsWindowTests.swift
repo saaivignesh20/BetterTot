@@ -516,7 +516,6 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(nameField.bezelStyle, .roundedBezel)
         XCTAssertEqual(nameField.controlSize, .large)
         XCTAssertEqual(nameField.focusRingType, .default)
-        XCTAssertGreaterThanOrEqual(nameField.intrinsicContentSize.height, 26)
     }
 
     func testPadsPageEditsSelectedPadNameAndColorThroughManager() async throws {

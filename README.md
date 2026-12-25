@@ -19,6 +19,10 @@
   <img src="./Assets/BetterTot-screenshot.png" alt="BetterTot scratchpad with checklists, pad colors, and compact controls" width="520">
 </p>
 
+<p align="center">
+  <a href="https://saaivignesh20.github.io/BetterTot/"><strong>Website and download</strong></a>
+</p>
+
 BetterTot keeps seven lightweight text pads one shortcut away. It is a native
 AppKit application with no BetterTot account or analytics.
 
@@ -28,7 +32,8 @@ AppKit application with no BetterTot account or analytics.
 
 ## Install
 
-Download the ZIP or installer package from the
+Get the installer from the [BetterTot website](https://saaivignesh20.github.io/BetterTot/),
+or download the ZIP or installer package from the
 [latest GitHub release](https://github.com/saaivignesh20/BetterTot/releases/latest),
 then verify it with the published SHA-256 checksum. The package installs
 BetterTot in `/Applications`; the ZIP can be extracted and moved there
@@ -82,6 +87,8 @@ bundle and do not want to update the installed application.
 - Optional Apple Writing Tools and Siri support on compatible Macs running macOS 15.1 or later
 - Crash recovery through an append-only journal
 - Atomic local saves with rolling iCloud Drive backups
+- Optional AES-256 encryption for notes and new backups, with a password and
+  Touch ID; a lost password cannot be recovered
 - Fixed, app-owned backup location that survives updates and reinstalls
 - Plain-text import and export
 - Native settings for behavior, pads, editing, storage, and updates
@@ -127,8 +134,9 @@ BetterTot stores its data in:
 
 ```text
 ~/Library/Application Support/BetterTot/
-├── Pads/              # one UTF-8 file per pad
+├── Pads/              # one file per pad, UTF-8 text or encrypted
 ├── Journal/           # crash-recovery snapshots
+├── vault.json         # only with encryption: the locked key
 └── workspace.json     # pad metadata and UI state
 ```
 

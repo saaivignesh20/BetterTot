@@ -21,8 +21,9 @@ extension WorkspaceStore {
         backupRepositoryLocation.directory
     }
 
-    // Backups are plain, independently readable text files (plan §9.4):
-    // Backups/<kind>/<timestamp>/Pad 1.txt … Pad N.txt + workspace.json.
+    // Backups/<kind>/<timestamp>/Pad 1.txt … Pad N.txt + workspace.json (plan §9.4).
+    // The pads are readable text, or encrypted copies plus vault.json, which opens
+    // them with the password on any Mac.
     @discardableResult
     func createBackup(_ kind: BackupKind) -> URL? {
         guard let metadata = currentMetadata(), prepareBackupRepository() == .ready else {
@@ -60,6 +61,11 @@ extension WorkspaceStore {
                 try FileManager.default.copyItem(
                     at: metadataSource,
                     to: temporary.appendingPathComponent("workspace.json")
+                )
+            }
+            if let vault {
+                try JSONEncoder().encode(vault.forBackup).write(
+                    to: temporary.appendingPathComponent(VaultFile.fileName)
                 )
             }
             try FileManager.default.moveItem(at: temporary, to: dir)
@@ -129,8 +135,7 @@ extension WorkspaceStore {
             let target = directory.appendingPathComponent("Pad \(pad.position + 1).txt")
             let source = padURL(pad.id)
             if FileManager.default.fileExists(atPath: source.path) {
-                let data = try Data(contentsOf: source)
-                try data.write(to: target, options: .atomic)
+                try opened(Data(contentsOf: source)).write(to: target, options: .atomic)
             } else {
                 try Data().write(to: target, options: .atomic)
             }
@@ -246,7 +251,7 @@ extension WorkspaceStore {
         }
     }
 
-    private func backupDirectories(in tier: URL) -> [URL] {
+    func backupDirectories(in tier: URL) -> [URL] {
         let contents = (try? FileManager.default.contentsOfDirectory(
             at: tier,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
@@ -265,7 +270,7 @@ extension WorkspaceStore {
     private func isSafeLegacySnapshot(_ directory: URL) -> Bool {
         let allowed = Set(
             (1...WorkspaceMetadata.compatibleBackupPadCount).map { "Pad \($0).txt" }
-                + ["workspace.json", ".bettertot-backup"]
+                + ["workspace.json", VaultFile.fileName, ".bettertot-backup"]
         )
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: directory,

@@ -341,6 +341,32 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(cleanMarkerCount, 0)
     }
 
+    func testLockingSavesTheEditAndOnlyUnlockingShowsTheNotesAgain() async throws {
+        delegate = makeDelegate()
+        let delegate = try XCTUnwrap(delegate)
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        await delegate.launchTask?.value
+        await delegate.lockAndWait()
+        XCTAssertNotNil(delegate.panelController, "readable notes never lock")
+
+        let store = try XCTUnwrap(delegate.store)
+        try await store.turnOnEncryption(password: "correct horse", touchID: false, rounds: 1_000)
+        delegate.openSettings(nil)
+        delegate.settingsController?.onEncryptionDidChange?(true)
+        XCTAssertTrue(try XCTUnwrap(delegate.statusMenu).items.contains { $0.title == "Lock Notes" })
+        delegate.panelController?.applyToCurrentPad("typed just before the lock", replacing: true)
+        await delegate.lockAndWait()
+
+        XCTAssertNil(delegate.panelController)
+        XCTAssertNil(delegate.store)
+        XCTAssertNil(delegate.settingsController)
+        XCTAssertEqual(delegate.statusMenu?.items.first?.title, "Unlock Notes…")
+        let unlockPanel = try XCTUnwrap(delegate.unlockPanel)
+        await unlockPanel.unlock { try await $0.unlock(password: "correct horse") }
+        XCTAssertNil(delegate.unlockPanel)
+        XCTAssertEqual(delegate.panelController?.currentSourceText, "typed just before the lock")
+    }
+
     func testLaunchFailureTerminatesThroughInjectedBoundaryWithoutSettingUpUI() async {
         var terminationCount = 0
         delegate = makeDelegate(
@@ -465,6 +491,9 @@ private final class SettingsPresenterSpy: SettingsPresenting {
     private(set) var presentationCount = 0
     private(set) weak var padCustomizationManager: (any PadCustomizationManaging)?
     var onBackupRepositoryDidChange: (@MainActor () -> Void)?
+    var onEncryptionDidChange: (@MainActor (Bool) -> Void)?
+
+    func close() {}
 
     func present() {
         presentationCount += 1

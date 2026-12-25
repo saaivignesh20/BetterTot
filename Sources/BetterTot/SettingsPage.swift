@@ -5,6 +5,7 @@ enum SettingsPage: Int, CaseIterable {
     case pads
     case editor
     case storage
+    case security
     case updates
 
     var title: String {
@@ -13,6 +14,7 @@ enum SettingsPage: Int, CaseIterable {
         case .pads: "Pads"
         case .editor: "Editor"
         case .storage: "Storage"
+        case .security: "Security"
         case .updates: "Updates"
         }
     }
@@ -25,6 +27,7 @@ enum SettingsPage: Int, CaseIterable {
         case .pads: "circle.grid.2x2.fill"
         case .editor: "textformat"
         case .storage: "icloud.fill"
+        case .security: "lock.fill"
         case .updates: "arrow.clockwise"
         }
     }
@@ -35,6 +38,7 @@ enum SettingsPage: Int, CaseIterable {
         case .pads: .systemOrange
         case .editor: .systemIndigo
         case .storage: .systemBlue
+        case .security: .systemPink
         case .updates: .systemGreen
         }
     }

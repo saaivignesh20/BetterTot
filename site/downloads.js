@@ -18,3 +18,11 @@ export function totalReleaseDownloads(releases) {
       return nextTotal;
     }, 0);
 }
+
+/** The newest published .pkg, so the download button starts the download itself. */
+export function latestInstaller(releases) {
+  const release = releases.find((candidate) => !candidate.draft && !candidate.prerelease);
+  const asset = release?.assets.find(({ name }) => /\.pkg$/i.test(name));
+  if (!asset?.browser_download_url.startsWith("https://github.com/saaivignesh20/BetterTot/")) return null;
+  return { version: release.tag_name.replace(/^v/, ""), url: asset.browser_download_url };
+}

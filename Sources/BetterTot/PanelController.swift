@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 enum PanelDismissalReason {
     case escape
@@ -680,8 +681,8 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
 
     // MARK: - Positioning (anchored under the status item, clamped to screen)
 
-    private func positionPanel() {
-        guard let button = statusItem.button, let buttonWindow = button.window else { return }
+    static func origin(for panel: NSWindow, under statusItem: NSStatusItem) -> NSPoint? {
+        guard let button = statusItem.button, let buttonWindow = button.window else { return nil }
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         var origin = NSPoint(
             x: anchor.midX - panel.frame.width / 2,
@@ -692,6 +693,11 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
             origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - panel.frame.width - 8)
             origin.y = max(origin.y, visible.minY + 8)
         }
+        return origin
+    }
+
+    private func positionPanel() {
+        guard let origin = Self.origin(for: panel, under: statusItem) else { return }
         attachedOrigin = origin
         panel.setFrameOrigin(origin)
     }
@@ -1054,10 +1060,10 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
     // read, so the caller can tell the user the workspace is a mix. Undo
     // stacks are dropped — their stored ranges would replay against foreign text.
     @discardableResult
-    func restore(from padFiles: [URL]) async -> [Int]? {
+    func restore(from padFiles: [URL], key: SymmetricKey? = nil) async -> [Int]? {
         var unreadable: [Int] = []
         for (index, file) in padFiles.enumerated() where pads.indices.contains(index) {
-            guard let text = Self.readTextFile(file) else {
+            guard let text = Self.readTextFile(file, key: key) else {
                 if FileManager.default.fileExists(atPath: file.path) {
                     unreadable.append(index)
                 }

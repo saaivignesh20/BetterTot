@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { totalReleaseDownloads } from "./downloads.js";
+import { latestInstaller, totalReleaseDownloads } from "./downloads.js";
 
 test("counts installer assets across GitHub releases", () => {
   const releases = [
@@ -21,4 +21,18 @@ test("rejects malformed GitHub release data", () => {
     () => totalReleaseDownloads([{ assets: [{ name: "BetterTot.pkg", download_count: -1 }] }]),
     /Invalid GitHub release data/
   );
+});
+
+test("links to the newest published installer", () => {
+  const url = "https://github.com/saaivignesh20/BetterTot/releases/download/v0.5.0/BetterTot-0.5.0.pkg";
+  const releases = [
+    { tag_name: "v0.6.0", draft: false, prerelease: true, assets: [] },
+    { tag_name: "v0.5.0", draft: false, prerelease: false, assets: [
+      { name: "BetterTot-0.5.0.zip", browser_download_url: "https://example.com/zip" },
+      { name: "BetterTot-0.5.0.pkg", browser_download_url: url },
+    ] },
+  ];
+
+  assert.deepEqual(latestInstaller(releases), { version: "0.5.0", url });
+  assert.equal(latestInstaller([]), null);
 });

@@ -232,7 +232,7 @@ enum BackupRepositoryValidation {
         }
         let allowedSnapshotFiles = Set(
             (1...WorkspaceMetadata.compatibleBackupPadCount).map { "Pad \($0).txt" }
-                + ["workspace.json", ".bettertot-backup"]
+                + ["workspace.json", VaultFile.fileName, ".bettertot-backup"]
         )
         for snapshot in snapshots {
             if systemMetadataNames.contains(snapshot.lastPathComponent) {

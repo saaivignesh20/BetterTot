@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 BUILD_NUMBER="${BETTERTOT_BUILD_NUMBER:-1}"
 SIGN_IDENTITY="${BETTERTOT_SIGN_IDENTITY:--}"
+PROVISIONING_PROFILE="${BETTERTOT_PROVISIONING_PROFILE:-}"
 OUTPUT="$ROOT/dist/BetterTot.app"
 
 usage() {
@@ -17,6 +18,8 @@ Options:
   --version VERSION         Marketing version (default: VERSION file)
   --build-number NUMBER     Numeric bundle build number (default: 1)
   --sign-identity IDENTITY  codesign identity; '-' performs ad-hoc signing
+                            Set BETTERTOT_PROVISIONING_PROFILE to a Developer ID
+                            profile to allow iCloud Keychain
   --output PATH             Destination .app path
   --help                    Show this help
 EOF
@@ -92,10 +95,26 @@ if [[ "$SIGN_IDENTITY" == "-" ]]; then
     codesign --force --sign - "$APP"
     SIGNING_DESCRIPTION="ad-hoc signed; local use only"
 else
+    ENTITLEMENTS=()
+    if [[ -n "$PROVISIONING_PROFILE" ]]; then
+        cp "$PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
+        security cms -D -i "$PROVISIONING_PROFILE" -o "$STAGING/profile.plist"
+        plutil -extract Entitlements xml1 -o "$STAGING/entitlements.plist" \
+            "$STAGING/profile.plist"
+        # The profile allows every group of the team. The app needs only its own.
+        APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.application-identifier' \
+            "$STAGING/entitlements.plist")"
+        [[ "$APP_ID" == *".org.bettertot.BetterTot" ]] || \
+            die "the provisioning profile is for another app: $APP_ID"
+        /usr/libexec/PlistBuddy -c "Set :keychain-access-groups:0 $APP_ID" \
+            "$STAGING/entitlements.plist"
+        ENTITLEMENTS=(--entitlements "$STAGING/entitlements.plist")
+    fi
     codesign \
         --force \
         --options runtime \
         --timestamp \
+        ${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"} \
         --sign "$SIGN_IDENTITY" \
         "$APP"
     SIGNING_DESCRIPTION="signed with $SIGN_IDENTITY"

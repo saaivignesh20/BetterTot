@@ -9,6 +9,7 @@ final class AppDelegateTests: XCTestCase {
     private var suiteName: String!
     private var originalMainMenu: NSMenu?
     private var delegate: AppDelegate?
+    private let quickBarShortcut = ShortcutServiceSpy()
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
@@ -140,9 +141,17 @@ final class AppDelegateTests: XCTestCase {
 
         let panel = try XCTUnwrap(delegate?.panelController?.textView.window)
         XCTAssertFalse(panel.isVisible)
-        delegate?.statusItemClicked()
-        XCTAssertTrue(panel.isVisible)
-        delegate?.statusItemClicked()
+        if StatusItemSession.isSupported {
+            delegate?.beginStatusItemSession()
+            XCTAssertTrue(panel.isVisible)
+            delegate?.beginStatusItemSession()
+            XCTAssertTrue(panel.isVisible, "the session of an open panel changes nothing")
+            delegate?.endStatusItemSession()
+        } else {
+            delegate?.statusItemClicked()
+            XCTAssertTrue(panel.isVisible)
+            delegate?.statusItemClicked()
+        }
         XCTAssertFalse(panel.isVisible)
 
         event = try mouseEvent(type: .rightMouseUp)
@@ -159,6 +168,20 @@ final class AppDelegateTests: XCTestCase {
 
         (delegate?.shortcutService as? ShortcutServiceSpy)?.press()
         XCTAssertTrue(panel.isVisible)
+    }
+
+    func testQuickBarHasItsOwnShortcut() async throws {
+        delegate = makeDelegate()
+        delegate?.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        await delegate?.launchTask?.value
+        XCTAssertEqual(quickBarShortcut.registeredShortcuts, [.defaultQuickBarShortcut])
+
+        let quickBar = try XCTUnwrap(delegate?.quickBar)
+        quickBarShortcut.press()
+        XCTAssertTrue(quickBar.panel.isVisible)
+        XCTAssertEqual(delegate?.panelController?.isVisible, false)
+        quickBarShortcut.press()
+        XCTAssertFalse(quickBar.panel.isVisible)
     }
 
     func testSettingsAreBuiltOnceAndCanBeOpenedFromPanelCallback() async {
@@ -414,6 +437,10 @@ final class AppDelegateTests: XCTestCase {
             makeShortcutService: { callback in
                 shortcutService.onPress = callback
                 return shortcutService
+            },
+            makeQuickBarShortcutService: { callback in
+                self.quickBarShortcut.onPress = callback
+                return self.quickBarShortcut
             },
             scheduleMainAction: { $0() },
             makeSettingsController: makeSettingsController,

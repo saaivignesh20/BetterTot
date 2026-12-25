@@ -34,6 +34,14 @@ or all notes. It does this only when you send a request. BetterTot does not use
 Apple's Private Cloud Compute or any other AI server, and does not save your
 requests or the answers.
 
+## Links in the quick bar
+
+When you ask about a link in the quick bar, or save one, BetterTot opens that page
+once to read its title and text. The website receives an ordinary request with your
+IP address and the address of the page. BetterTot sends no cookies, no note text and
+no question, and it always uses HTTPS. The answer and the summary are made on your
+Mac. Typing or pasting a link does not contact the website.
+
 ## Writing Tools and Siri
 
 Apple Writing Tools and Siri integration is disabled by default. When you

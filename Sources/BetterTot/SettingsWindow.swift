@@ -9,24 +9,32 @@ enum SettingsKeys {
     static let fontName = "editorFontName"
     static let fontSize = "editorFontSize"
     static let globalShortcut = "globalShortcut"
+    static let quickBarShortcut = "quickBarShortcut"
     // Read-only compatibility key used to migrate the pre-0.3 mirror once.
     static let legacyBackupDirectoryKey = "backupMirrorDirectory"
 
-    static func loadShortcut(from defaults: UserDefaults = .standard) -> Shortcut {
-        guard let data = defaults.data(forKey: globalShortcut),
+    static func loadShortcut(
+        from defaults: UserDefaults = .standard,
+        key: String = globalShortcut
+    ) -> Shortcut {
+        guard let data = defaults.data(forKey: key),
               let shortcut = try? JSONDecoder().decode(Shortcut.self, from: data),
               Shortcut.isValid(
                 keyCode: shortcut.keyCode,
                 carbonModifiers: shortcut.carbonModifiers
               ) else {
-            return .defaultShortcut
+            return key == quickBarShortcut ? .defaultQuickBarShortcut : .defaultShortcut
         }
         return shortcut
     }
 
-    static func save(_ shortcut: Shortcut, to defaults: UserDefaults = .standard) {
+    static func save(
+        _ shortcut: Shortcut,
+        to defaults: UserDefaults = .standard,
+        key: String = globalShortcut
+    ) {
         if let data = try? JSONEncoder().encode(shortcut) {
-            defaults.set(data, forKey: globalShortcut)
+            defaults.set(data, forKey: key)
         }
     }
 
@@ -100,7 +108,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let currentBuild: String
     private let settingsView = SettingsContentView()
 
+    private var quickBarShortcutService: GlobalShortcutService?
     private var recordingMonitor: Any?
+    private var isRecordingQuickBar = false
     private var updateTask: Task<Void, Never>?
     private var padUpdateTask: Task<Void, Never>?
     private var backupTask: Task<Void, Never>?
@@ -215,6 +225,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         settingsView.padCustomizationView.setEditingEnabled(true)
     }
 
+    func connectQuickBarShortcut(_ service: GlobalShortcutService) {
+        quickBarShortcutService = service
+        showShortcuts()
+    }
+
     private func buildContent() {
         for (control, key) in preferenceSwitchKeys {
             control.target = self
@@ -225,7 +240,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         settingsView.launchAtLogin.target = self
         settingsView.launchAtLogin.action = #selector(launchAtLoginChanged)
         settingsView.shortcutButton.target = self
-        settingsView.shortcutButton.action = #selector(recordShortcut)
+        settingsView.shortcutButton.action = #selector(recordShortcut(_:))
+        settingsView.quickBarShortcutButton.target = self
+        settingsView.quickBarShortcutButton.action = #selector(recordShortcut(_:))
         for button in [settingsView.fontFamilyButton, settingsView.fontSizeButton] {
             button.target = self
             button.action = #selector(editorFontChanged)
@@ -267,8 +284,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         for (control, key) in preferenceSwitchKeys {
             control.state = defaults.bool(forKey: key) ? .on : .off
         }
-        settingsView.shortcutButton.title =
-            shortcutService.currentShortcut?.display ?? "None — click to set"
+        showShortcuts()
 
         showEditorFont()
         settingsView.currentVersionLabel.stringValue =
@@ -365,12 +381,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: - Shortcut recording
 
-    @objc private func recordShortcut() {
+    @objc private func recordShortcut(_ sender: NSButton) {
+        let isQuickBar = sender === settingsView.quickBarShortcutButton
         if recordingMonitor != nil {
             endRecording()
-            return
+            guard isQuickBar != isRecordingQuickBar else { return }
         }
-        settingsView.shortcutButton.title = "Type new shortcut… (⎋ cancels)"
+        isRecordingQuickBar = isQuickBar
+        sender.title = "Type new shortcut… (⎋ cancels)"
         recordingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
             [weak self] event in
             guard let self, self.recordingMonitor != nil else { return event }
@@ -394,14 +412,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             NSSound.beep()
             return
         }
-        let previous = shortcutService.currentShortcut
+        let service = isRecordingQuickBar ? quickBarShortcutService ?? shortcutService
+            : shortcutService
+        let previous = service.currentShortcut
         do {
-            try shortcutService.register(candidate)
-            SettingsKeys.save(candidate, to: defaults)
+            try service.register(candidate)
+            SettingsKeys.save(
+                candidate,
+                to: defaults,
+                key: isRecordingQuickBar ? SettingsKeys.quickBarShortcut
+                    : SettingsKeys.globalShortcut
+            )
             endRecording()
         } catch {
             if let previous {
-                try? shortcutService.register(previous)
+                try? service.register(previous)
             }
             endRecording()
             showError("That shortcut is unavailable.", error.localizedDescription)
@@ -413,8 +438,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             NSEvent.removeMonitor(recordingMonitor)
         }
         recordingMonitor = nil
-        settingsView.shortcutButton.title =
-            shortcutService.currentShortcut?.display ?? "None — click to set"
+        showShortcuts()
+    }
+
+    private func showShortcuts() {
+        for (button, service) in [
+            (settingsView.shortcutButton, shortcutService),
+            (settingsView.quickBarShortcutButton, quickBarShortcutService),
+        ] as [(NSButton, GlobalShortcutService?)] {
+            button.title = service?.currentShortcut?.display ?? "None — click to set"
+        }
     }
 
     // MARK: - Font and storage

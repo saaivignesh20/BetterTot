@@ -66,6 +66,22 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 - [ ] With Apple Intelligence off, the bar explains how to turn it on.
 - [ ] The panel outline and shadow stay round over light and dark windows.
 
+## Quick Bar
+
+- [ ] Shift-Command-Space opens the bar over another app, also in full screen, and typing
+      goes into it at once. The other app stays active after Escape.
+- [ ] Command-Return adds the text to the note shown in the bar. Tab chooses the note.
+- [ ] A saved link gets its title and a short summary. Offline, the link alone is saved.
+- [ ] A link with a question gives an answer from that page.
+- [ ] Click another window with text in the bar, then reopen it. The text is still there.
+- [ ] With locked notes, the shortcut shows the unlock window.
+
+## Menu Bar Icon
+
+- [ ] On macOS 27, the icon has the system highlight while the panel is open, after a
+      click and after the shortcut. It goes away when the panel closes in any way.
+- [ ] Right-click and Control-click show the menu and do not open the panel.
+
 ## Settings
 
 - [ ] General, Pads, Editor, Storage, and Updates are reachable from the vertical

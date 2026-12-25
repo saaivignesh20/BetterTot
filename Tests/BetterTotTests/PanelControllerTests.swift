@@ -236,30 +236,35 @@ final class PanelControllerTests: XCTestCase {
         controller.dismiss(reason: .outsideClick)
 
         XCTAssertFalse(panel.isVisible)
-        XCTAssertEqual(statusItem.button?.state, .off)
+        assertIconHighlighted(false)
+    }
+
+    /// On macOS 27 the system draws the highlight, and the app must not touch the button.
+    private func assertIconHighlighted(_ highlighted: Bool, line: UInt = #line) {
+        let expected = highlighted && !StatusItemSession.isSupported
+        XCTAssertEqual(statusItem.button?.state, expected ? .on : .off, line: line)
+        XCTAssertEqual(
+            (statusItem.button?.cell as? NSButtonCell)?.isHighlighted, expected, line: line
+        )
     }
 
     func testToggleDismissesUnpinnedPanelButKeepsPinnedPanelVisible() {
-        XCTAssertEqual(statusItem.button?.state, .off)
+        assertIconHighlighted(false)
 
         controller.toggle(reason: .statusItemToggle)
         XCTAssertTrue(panel.isVisible)
-        XCTAssertEqual(statusItem.button?.state, .on)
-        XCTAssertTrue((statusItem.button?.cell as? NSButtonCell)?.isHighlighted == true)
-        XCTAssertNil(statusItem.button?.layer?.backgroundColor)
+        assertIconHighlighted(true)
 
         controller.toggle(reason: .statusItemToggle)
         XCTAssertFalse(panel.isVisible)
-        XCTAssertEqual(statusItem.button?.state, .off)
-        XCTAssertFalse((statusItem.button?.cell as? NSButtonCell)?.isHighlighted == true)
-        XCTAssertNil(statusItem.button?.layer?.backgroundColor)
+        assertIconHighlighted(false)
 
         controller.show()
         panel.onTogglePin?()
         controller.toggle(reason: .globalShortcutToggle)
         XCTAssertTrue(panel.isVisible)
         XCTAssertTrue(panel.firstResponder === controller.textView)
-        XCTAssertEqual(statusItem.button?.state, .on)
+        assertIconHighlighted(true)
     }
 
     func testPanelCommandsNavigateCopyAndClearWithUndo() {
@@ -1034,6 +1039,121 @@ final class PanelControllerTests: XCTestCase {
         offModel.ask()
         XCTAssertEqual(offModel.answer?.status, "Turn on Apple Intelligence")
         XCTAssertTrue(off.requests.isEmpty)
+    }
+
+    // MARK: - Quick bar
+
+    private static let page = WebPage(
+        url: URL(string: "https://example.com/a")!,
+        title: "Example",
+        text: String(repeating: "Long enough to read. ", count: 20)
+    )
+
+    func testQuickBarSavesToTheChosenNote() async throws {
+        let (bar, _) = try makeBarController(nil)
+        bar.applyToCurrentPad("first", replacing: true)
+        var closes = 0
+        let model = bar.makeQuickBarModel { closes += 1 }
+
+        model.query = "buy milk"
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: .command)))
+        XCTAssertEqual(bar.currentSourceText, "first\nbuy milk")
+        XCTAssertEqual(closes, 1)
+
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 48, modifiers: [])))
+        XCTAssertEqual(model.captureTitle, "Scratchpad 2")
+        model.query = "one"
+        model.save()
+        model.query = "two"
+        model.save()
+        XCTAssertEqual(bar.currentPadPosition, 0, "saving does not switch the open note")
+        let committed = await bar.commitAllPadsAndWait()
+        XCTAssertTrue(committed)
+        let reloaded = try await WorkspaceStore(root: root).load()
+        let pads = reloaded.metadata.pads.sorted { $0.position < $1.position }
+        XCTAssertEqual(reloaded.texts[pads[0].id], "first\nbuy milk")
+        XCTAssertEqual(reloaded.texts[pads[1].id], "one\ntwo")
+    }
+
+    func testQuickBarSavesALinkWithItsSummary() async throws {
+        let assistant = AssistantStub(answers: ["• Short", "• Short summary"])
+        let (bar, _) = try makeBarController(assistant)
+        var asked: [URL] = []
+        var closes = 0
+        let model = bar.makeQuickBarModel(readPage: { asked.append($0); return Self.page }) {
+            closes += 1
+        }
+        model.query = "read later example.com/a"
+        model.save()
+        try await waitUntil { closes == 1 }
+        XCTAssertEqual(asked.map(\.absoluteString), ["https://example.com/a"])
+        XCTAssertEqual(
+            bar.currentSourceText,
+            "[Example](https://example.com/a)\nread later\n• Short summary"
+        )
+        XCTAssertEqual(assistant.requests.last?.notes.map(\.title), ["Example"])
+    }
+
+    func testQuickBarAnswersFromAPageWithoutSendingNotesAlong() async throws {
+        let assistant = AssistantStub(answers: ["999 dollars"])
+        let (bar, _) = try makeBarController(assistant)
+        bar.applyToCurrentPad("private note", replacing: true)
+        let model = bar.makeQuickBarModel(readPage: { _ in Self.page }) {}
+        model.query = "https://example.com/a what does it cost?"
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: [])))
+        try await waitUntil { model.answer?.isReady == true }
+        XCTAssertEqual(assistant.requests.map(\.request), ["what does it cost?"])
+        XCTAssertEqual(assistant.requests.last?.notes.map(\.text), [Self.page.text])
+
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: [])))
+        XCTAssertEqual(
+            bar.currentSourceText,
+            "private note\n[Example](https://example.com/a)\n999 dollars"
+        )
+    }
+
+    func testQuickBarSavesTheLinkWhenThePageCannotBeRead() async throws {
+        let (bar, _) = try makeBarController(nil)
+        var closes = 0
+        let model = bar.makeQuickBarModel(readPage: { _ in throw WebPageError.unreachable }) {
+            closes += 1
+        }
+        // Return saves on a Mac without the AI model.
+        model.query = "https://example.com/a"
+        XCTAssertTrue(model.handle(keyEvent(keyCode: 36, modifiers: [])))
+        try await waitUntil { closes == 1 }
+        XCTAssertEqual(bar.currentSourceText, "https://example.com/a")
+    }
+
+    func testQuickBarSaysWhenItCannotReadAPageToAnswer() async throws {
+        let assistant = AssistantStub(answers: ["unused"])
+        let (bar, _) = try makeBarController(assistant)
+        let model = bar.makeQuickBarModel(readPage: { _ in throw WebPageError.unreachable }) {}
+        model.query = "https://example.com/a"
+        model.ask()
+        try await waitUntil { model.answer?.isRunning == false }
+        XCTAssertEqual(model.answer?.status, WebPageError.unreachable.errorDescription)
+        XCTAssertTrue(assistant.requests.isEmpty)
+    }
+
+    func testQuickBarWindowTakesTypingAndClosesWithEscape() async throws {
+        let (bar, _) = try makeBarController(nil)
+        let quickBar = QuickBarController { bar.makeQuickBarModel(close: $0) }
+        quickBar.toggle()
+        let model = try XCTUnwrap(quickBar.model)
+        try await waitUntil { quickBar.panel.firstResponder is NSTextView }
+        (quickBar.panel.firstResponder as? NSTextView)?.insertText(
+            "hello",
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        try await waitUntil { model.query == "hello" }
+        quickBar.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        XCTAssertFalse(quickBar.panel.isVisible)
+        quickBar.toggle()
+        XCTAssertEqual(quickBar.model?.query, "hello", "text survives a click elsewhere")
+        quickBar.panel.sendEvent(keyEvent(keyCode: 53, modifiers: []))
+        XCTAssertFalse(quickBar.panel.isVisible)
+        XCTAssertNil(quickBar.model)
     }
 
     func testLongNotesSplitIntoPartsWithoutLosingText() {

@@ -62,13 +62,17 @@ final class UnlockPanelController: NSObject, NSTextFieldDelegate {
         }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(passwordField)
+        StatusItemSession.begin(on: statusItem)
         if lock == .locked(touchID: true) { unlockWithTouchID() }
     }
 
     func hide() {
         passwordField.stringValue = ""
         panel.orderOut(nil)
+        StatusItemSession.end(on: statusItem)
     }
+
+    var isVisible: Bool { panel.isVisible }
 
     private func makeContent() -> NSView {
         let icon = NSImageView(image: NSImage(

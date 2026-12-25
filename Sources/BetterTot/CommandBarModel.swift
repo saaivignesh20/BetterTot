@@ -27,6 +27,15 @@ final class CommandBarModel: ObservableObject {
         var id: String { title }
     }
 
+    /// Lets the box save into notes and read links. Only the quick bar has it.
+    struct Capture {
+        let targets: [String]
+        var target: Int
+        /// Adds text to the note at the index. Returns false when it cannot be changed now.
+        let save: (String, Int) -> Bool
+        let readPage: (URL) async throws -> WebPage
+    }
+
     enum Scope {
         /// The open note or its selected text.
         case focus
@@ -37,6 +46,8 @@ final class CommandBarModel: ObservableObject {
         var text = ""
         var status = "Thinking…"
         var isRunning = true
+        /// The link to the page the answer comes from.
+        var source: String?
         var isReady: Bool { !isRunning && !text.isEmpty }
     }
 
@@ -53,6 +64,7 @@ final class CommandBarModel: ObservableObject {
     @Published private(set) var selection: Int?
     @Published private(set) var scope = Scope.focus
     @Published private(set) var answer: Answer?
+    @Published private(set) var capture: Capture?
 
     let render: (String) -> NSAttributedString
     private let notes: [Note]
@@ -71,6 +83,7 @@ final class CommandBarModel: ObservableObject {
         assistant: (any NoteAssistant)?,
         focusTitle: String,
         focusNote: AssistantNote,
+        capture: Capture? = nil,
         render: @escaping (String) -> NSAttributedString,
         insert: @escaping (String) -> Void,
         close: @escaping () -> Void
@@ -83,6 +96,8 @@ final class CommandBarModel: ObservableObject {
         self.render = render
         self.insert = insert
         self.close = close
+        self.capture = capture
+        scope = capture == nil ? .focus : .allNotes
         selection = assistant == nil ? 0 : nil
     }
 
@@ -91,6 +106,20 @@ final class CommandBarModel: ObservableObject {
     var canAsk: Bool { assistant != nil }
 
     var scopeTitle: String { scope == .focus ? focusTitle : "All Notes" }
+
+    var captureTitle: String? { capture.map { $0.targets[$0.target] } }
+
+    var placeholder: String {
+        if capture != nil {
+            return canAsk ? "Ask, write a note, or paste a link" : "Write a note or paste a link"
+        }
+        return canAsk ? "Ask AI" : "Search notes and commands"
+    }
+
+    func nextTarget() {
+        guard let capture else { return }
+        self.capture?.target = (capture.target + 1) % capture.targets.count
+    }
 
     func toggleScope() {
         scope = scope == .focus ? .allNotes : .focus
@@ -117,7 +146,9 @@ final class CommandBarModel: ObservableObject {
         case 125 where answer == nil: move(by: 1)
         case 126 where answer == nil: move(by: -1)
         case 36, 76:
-            if command {
+            if command, capture != nil {
+                if answer?.isReady == true { insertAnswer() } else { save() }
+            } else if command {
                 scope = .allNotes
                 ask()
             } else if answer?.isReady == true {
@@ -125,6 +156,8 @@ final class CommandBarModel: ObservableObject {
             } else if answer == nil {
                 submit()
             }
+        case 48 where capture != nil && event.modifierFlags.isDisjoint(with: [.command, .control]):
+            nextTarget()
         case 48 where canAsk && event.modifierFlags.isDisjoint(with: [.command, .control]):
             toggleScope()
         case 53: goBack()
@@ -152,6 +185,8 @@ final class CommandBarModel: ObservableObject {
         let items = items
         if let selection, items.indices.contains(selection) {
             items[selection].run()
+        } else if capture != nil, !canAsk {
+            save()
         } else {
             ask()
         }
@@ -178,9 +213,21 @@ final class CommandBarModel: ObservableObject {
             answer = Answer(status: reason, isRunning: false)
             return
         }
-        answer = Answer()
+        let link = capture == nil ? nil : TypedLink(in: request)
+        let readPage = capture?.readPage
+        answer = Answer(status: link == nil ? "Thinking…" : "Reading the page…")
         task = Task { [weak self] in
             do {
+                var request = request
+                var sources = sources
+                if let link, let readPage {
+                    let page = try await readPage(link.url)
+                    guard page.hasReadableText else { throw WebPageError.noReadableText }
+                    request = link.otherText.isEmpty ? Self.summaryRequest : link.otherText
+                    sources = [AssistantNote(title: page.title, text: page.text)]
+                    self?.answer?.source = page.markdownLink
+                    self?.answer?.status = "Thinking…"
+                }
                 let updates = assistant.answer(request, notes: sources.filter { !$0.text.isEmpty })
                 for try await update in updates {
                     guard !Task.isCancelled else { return }
@@ -198,6 +245,62 @@ final class CommandBarModel: ObservableObject {
                 self?.answer?.text = ""
                 self?.finish(status: error.localizedDescription)
             }
+        }
+    }
+
+    // MARK: - Save
+
+    private static let summaryRequest = "Summarize this page in at most four short points."
+
+    /// Saves what was typed. A link is saved with its title and a short summary, or as it
+    /// was typed when the page cannot be read.
+    func save() {
+        let request = request
+        guard let capture, !request.isEmpty, answer?.isRunning != true else { return }
+        guard let link = TypedLink(in: request) else {
+            store(request)
+            return
+        }
+        answer = Answer(status: "Reading the page…")
+        task = Task { [weak self] in
+            var text = request
+            if let page = try? await capture.readPage(link.url) {
+                var lines = [page.markdownLink]
+                if !link.otherText.isEmpty { lines.append(link.otherText) }
+                if page.hasReadableText, let summary = await self?.summary(of: page) {
+                    lines.append(summary)
+                }
+                text = lines.joined(separator: "\n")
+            }
+            guard !Task.isCancelled else { return }
+            self?.store(text)
+        }
+    }
+
+    /// Nil without the on-device model or when it fails. The link is still worth saving.
+    private func summary(of page: WebPage) async -> String? {
+        guard let assistant, assistant.unavailableReason == nil else { return nil }
+        answer?.status = "Summarizing…"
+        var summary = ""
+        do {
+            let updates = assistant.answer(
+                Self.summaryRequest,
+                notes: [AssistantNote(title: page.title, text: page.text)]
+            )
+            for try await case .text(let text) in updates { summary = text }
+        } catch {
+            return nil
+        }
+        return summary.isEmpty ? nil : summary
+    }
+
+    private func store(_ text: String) {
+        guard let capture else { return }
+        if capture.save(text, capture.target) {
+            close()
+        } else {
+            answer = Answer()
+            finish(status: "This note cannot be changed right now.")
         }
     }
 
@@ -223,7 +326,11 @@ final class CommandBarModel: ObservableObject {
 
     func insertAnswer() {
         guard let answer, answer.isReady else { return }
-        insert(answer.text)
+        if capture == nil {
+            insert(answer.text)
+        } else {
+            store([answer.source, answer.text].compactMap { $0 }.joined(separator: "\n"))
+        }
     }
 
     func copyAnswer() {

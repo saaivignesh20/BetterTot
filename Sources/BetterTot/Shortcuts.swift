@@ -11,6 +11,11 @@ struct Shortcut: Codable, Equatable {
         carbonModifiers: UInt32(optionKey | cmdKey),
         display: "⌥⌘Space"
     )
+    static let defaultQuickBarShortcut = Shortcut(
+        keyCode: UInt32(kVK_Space),
+        carbonModifiers: UInt32(shiftKey | cmdKey),
+        display: "⇧⌘Space"
+    )
 
     // F1–F20; self-contained keys that may stand alone as shortcuts.
     static let functionKeyCodes: Set<UInt32> = [
@@ -92,9 +97,12 @@ final class CarbonGlobalShortcutService: GlobalShortcutService {
     private(set) var currentShortcut: Shortcut?
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
+    private let id: UInt32
     private let onPress: () -> Void
 
-    init(onPress: @escaping () -> Void) {
+    /// Each shortcut of the app needs its own `id`.
+    init(id: UInt32 = 1, onPress: @escaping () -> Void) {
+        self.id = id
         self.onPress = onPress
         // The handler outlives individual hot-key registrations.
         var eventType = EventTypeSpec(
@@ -103,9 +111,22 @@ final class CarbonGlobalShortcutService: GlobalShortcutService {
         )
         InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData in
-                Unmanaged<CarbonGlobalShortcutService>.fromOpaque(userData!)
-                    .takeUnretainedValue().onPress()
+            { _, event, userData in
+                let service = Unmanaged<CarbonGlobalShortcutService>.fromOpaque(userData!)
+                    .takeUnretainedValue()
+                // Every handler sees every hot key of the app.
+                var pressed = EventHotKeyID()
+                GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &pressed
+                )
+                guard pressed.id == service.id else { return OSStatus(eventNotHandledErr) }
+                service.onPress()
                 return noErr
             },
             1,
@@ -117,7 +138,7 @@ final class CarbonGlobalShortcutService: GlobalShortcutService {
 
     func register(_ shortcut: Shortcut) throws {
         unregister()
-        let hotKeyID = EventHotKeyID(signature: OSType(0x4254_4F54), id: 1) // 'BTOT'
+        let hotKeyID = EventHotKeyID(signature: OSType(0x4254_4F54), id: id) // 'BTOT'
         let status = RegisterEventHotKey(
             shortcut.keyCode,
             shortcut.carbonModifiers,

@@ -1089,7 +1089,7 @@ final class PanelControllerTests: XCTestCase {
         XCTAssertEqual(asked.map(\.absoluteString), ["https://example.com/a"])
         XCTAssertEqual(
             bar.currentSourceText,
-            "[Example](https://example.com/a)\nread later\n• Short summary"
+            "[Example](https://example.com/a)\nread later\n* Short summary"
         )
         XCTAssertEqual(assistant.requests.last?.notes.map(\.title), ["Example"])
     }

@@ -13,8 +13,8 @@ struct Shortcut: Codable, Equatable {
     )
     static let defaultQuickBarShortcut = Shortcut(
         keyCode: UInt32(kVK_Space),
-        carbonModifiers: UInt32(shiftKey | cmdKey),
-        display: "⇧⌘Space"
+        carbonModifiers: UInt32(optionKey | shiftKey),
+        display: "⌥⇧Space"
     )
 
     // F1–F20; self-contained keys that may stand alone as shortcuts.

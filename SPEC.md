@@ -294,7 +294,7 @@ Panel behavior:
 
 ### Quick Bar
 
-- `Shift-Command-Space` (configurable) opens the ask box as its own window in the upper
+- `Option-Shift-Space` (configurable) opens the ask box as its own window in the upper
   middle of the screen with the mouse. The active app stays active.
 - Return asks all notes. `Command-Return` saves to the note shown in the bar, and Tab
   chooses that note. Without the AI model, Return saves.
@@ -338,7 +338,7 @@ Panel behavior:
 
 Global shortcut:
 
-- Defaults: Option-Command-Space for the panel, Shift-Command-Space for the quick bar.
+- Defaults: Option-Command-Space for the panel, Option-Shift-Space for the quick bar.
 - Configurable in Settings.
 - Implemented through Carbon event hotkeys.
 - Persisted shortcuts are revalidated when loaded from `UserDefaults`.

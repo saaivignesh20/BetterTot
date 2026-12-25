@@ -80,7 +80,7 @@ bundle and do not want to update the installed application.
 - Live Markdown styling for headings, bold, italic, strikethrough, underline,
   inline code, fenced code blocks, Markdown links, and bare web links;
   `snake_case`, URLs, and code stay literal, and `\*` escapes a marker
-- Quick bar (`Shift-Command-Space`) in the middle of the screen, from any app: ask
+- Quick bar (`Option-Shift-Space`) in the middle of the screen, from any app: ask
   AI, save a note, or save a link with its title and a short summary
 - One-line ask box (`Command-K`) that also finds notes and actions as you type
 - Ask AI about a selection, a note, or all notes with Apple's on-device model
@@ -112,7 +112,7 @@ bundle and do not want to update the installed application.
 | Shortcut | Action |
 |---|---|
 | `Option-Command-Space` | Toggle BetterTot |
-| `Shift-Command-Space` | Open or close the quick bar |
+| `Option-Shift-Space` | Open or close the quick bar |
 | `Return` / `Command-Return` / `Tab` | In the quick bar: ask / save / choose the note |
 | `Command-1` ... `Command-7` | Select a pad |
 | `Control-Shift-Tab` / `Control-Tab` | Select the previous / next pad |

@@ -274,6 +274,12 @@ Panel behavior:
   Compute model here. Ask AI is hidden when the system has no such model.
 - Notes and the request go in the prompt, never in the instructions, because the
   model gives instructions priority. Each request uses a new session.
+- The reply has three parts in order: the kind of request (`fact` or `create`), a short
+  `thinking` text and the `answer`. Only the answer is shown. Facts about the person
+  must come from the notes. Ideas, advice, messages and general questions may use the
+  model's own knowledge.
+- For a total, the model writes only the calculation and `Arithmetic` works it out.
+- Replies are limited to 1,000 tokens, because the model can repeat itself.
 - The model reads about 4,096 tokens. Longer notes are read part by part, each in its
   own session, and the found facts go into one final request.
 - An answer changes nothing until the user chooses `Add to Note`, which appends it

@@ -447,6 +447,7 @@ final class PanelControllerTests: XCTestCase {
 
     func testCloseButtonDismissesAttachedAndPinnedPanels() throws {
         let button = try panelButton(identifier: "panel-close")
+        XCTAssertEqual(button.frame.size, NSSize(width: 28, height: 28), "the hover fill is a circle")
 
         controller.show()
         XCTAssertTrue(button.sendAction(button.action, to: button.target))

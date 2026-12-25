@@ -13,7 +13,8 @@ roadmap.
 ## Product Goals
 
 - Provide a fast, always-available scratchpad from the macOS menu bar.
-- Keep all user note data local, plain-text, and readable outside the app.
+- Keep all user note data local, plain-text, and readable outside the app,
+  unless the user turns on encryption.
 - Preserve acknowledged edits through crashes, process kills, and metadata
   corruption whenever the filesystem permits it.
 - Avoid accounts, background network services, analytics, telemetry, and
@@ -25,8 +26,6 @@ roadmap.
 - BetterTot is not an RTF editor. Pads remain portable plain-text Markdown.
 - BetterTot is not a live-syncing app. iCloud Drive carries rolling backups,
   but active pads remain local and have no multi-device merge behavior.
-- BetterTot is not an encrypted vault. Stored files rely on the user's normal
-  macOS account, permissions, FileVault, and backup configuration.
 - BetterTot is not a document-based macOS app. It runs as an accessory
   menu-bar application.
 
@@ -275,6 +274,12 @@ Panel behavior:
   Compute model here. Ask AI is hidden when the system has no such model.
 - Notes and the request go in the prompt, never in the instructions, because the
   model gives instructions priority. Each request uses a new session.
+- The reply has three parts in order: the kind of request (`fact` or `create`), a short
+  `thinking` text and the `answer`. Only the answer is shown. Facts about the person
+  must come from the notes. Ideas, advice, messages and general questions may use the
+  model's own knowledge.
+- For a total, the model writes only the calculation and `Arithmetic` works it out.
+- Replies are limited to 1,000 tokens, because the model can repeat itself.
 - The model reads about 4,096 tokens. Longer notes are read part by part, each in its
   own session, and the found facts go into one final request.
 - An answer changes nothing until the user chooses `Add to Note`, which appends it
@@ -545,6 +550,29 @@ On commit:
 On pad switch, dismiss, and quit, pending commits are flushed synchronously from
 the controller's perspective.
 
+## Encryption
+
+- Settings > Security turns encryption on or off. Turning it on needs a new
+  password of 8 or more characters. Turning it off needs the current one.
+- A random 256-bit key encrypts pad files, journal entries, recovered files and
+  new backups with AES-GCM. `workspace.json` stays readable; it holds pad names,
+  colors and cursor positions, never note text.
+- `vault.json` holds that key, encrypted with a key derived from the password
+  (PBKDF2-HMAC-SHA256, 1,000,000 rounds, random salt). Changing the password
+  rewrites only this file.
+- Touch ID uses a second copy of the key, encrypted for a Secure Enclave key
+  that stops working when the Mac's fingerprints change.
+- `vault.json` is written before any note changes, and `isTurningOff` before any
+  note is decrypted, so an interrupted change finishes at the next unlock.
+- Notes lock at quit, when the Mac's screen locks, and with Lock Notes in the
+  menu. Locking saves every pad first and stays open if a save fails.
+- An encrypted backup includes `vault.json` without the Touch ID copy, so the
+  password it was made with opens it on any Mac.
+- Readable backups made earlier are deleted only if the user asks, and only
+  after a new encrypted backup was opened again.
+- A lost password cannot be recovered. Reset moves the local data folder to the
+  Trash and starts an empty workspace. iCloud backups stay.
+
 ## Backups
 
 Backup kinds:
@@ -662,8 +690,8 @@ Logging policy:
 
 Security limitations:
 
-- BetterTot does not encrypt pad files, journals, recovered files, backups, or
-  exported files.
+- Encryption is off by default. See "Encryption" for what it covers.
+- Exported files are always readable.
 - Deleted pad text can remain in journals, recovered files, backups, external
   exports, Time Machine, or other system backups.
 - "Clear pad" clears the active pad text, not historical backup or recovery

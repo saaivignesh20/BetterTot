@@ -866,7 +866,7 @@ BetterTot should:
 * Avoid including note text in crash metadata
 * Keep diagnostics opt-in
 * Clearly document storage paths
-* Clearly document that local files are not encrypted by BetterTot
+* Clearly document which files encryption covers
 
 ## Logging
 
@@ -891,17 +891,15 @@ Clipboard contents: ...
 
 ## Encryption
 
-Do not advertise encrypted storage in version 0.1.
+Optional password encryption, Touch ID and locking shipped in 0.5.0 (see SPEC.md).
 
 A later security release may add:
 
-* Optional Touch ID lock
-* Encrypted storage
 * Mission Control content hiding
 * Automatic clipboard clearing
 * Configurable inactivity locking
 
-These require a separate threat model and migration plan.
+These require a separate threat model.
 
 ---
 

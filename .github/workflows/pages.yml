@@ -16,6 +16,7 @@ on:
       - "Assets/BetterTot-feature-markdown.png"
       - "Assets/BetterTot-feature-backups.png"
       - "Assets/BetterTot-desktop-nature.jpg"
+      - "Assets/BetterTot-settings-security.png"
       - ".github/workflows/pages.yml"
 
 permissions:
@@ -53,6 +54,7 @@ jobs:
             Assets/BetterTot-feature-markdown.png \
             Assets/BetterTot-feature-backups.png \
             Assets/BetterTot-desktop-nature.jpg \
+            Assets/BetterTot-settings-security.png \
             _site/assets/
 
       - name: Upload Pages artifact

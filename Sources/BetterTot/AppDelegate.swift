@@ -3,6 +3,8 @@ import AppKit
 @MainActor
 protocol SettingsPresenting: AnyObject {
     var onBackupRepositoryDidChange: (@MainActor () -> Void)? { get set }
+    var onEncryptionDidChange: (@MainActor (Bool) -> Void)? { get set }
+    func close()
     func present()
     func present(_ page: SettingsContentView.Page)
     func connectPadCustomizationManager(_ manager: any PadCustomizationManaging)
@@ -133,10 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var store: WorkspaceStore?
     private(set) var settingsController: SettingsPresenting?
     private(set) var statusMenu: NSMenu?
+    /// Set only while the notes are encrypted and locked.
+    private(set) var unlockPanel: UnlockPanelController?
     private(set) var shortcutFailureAlert: NSAlert?
     private(set) var launchTask: Task<Void, Never>?
     private(set) var automaticUpdateTask: Task<Void, Never>?
     private(set) var backupPreflightTask: Task<Void, Never>?
+    private var encryptionIsOn = false
     private var isTerminating = false
     private var availableUpdate: AvailableRelease?
     private var backupNeedsAttention = false
@@ -150,30 +155,114 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         dependencies.defaults.register(defaults: SettingsKeys.defaults)
         installMainMenu()
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(lockNotes),
+            name: Notification.Name("com.apple.screenIsLocked"),
+            object: nil
+        )
         let store = dependencies.makeStore()
         // Stay invisible until recovery finishes (plan §14.2).
-        launchTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let snapshot = try await dependencies.loadStore(store)
-                self.setUp(store: store, snapshot: snapshot)
-            } catch {
-                let diagnostic = error as NSError
-                NSLog("BetterTot: storage initialization failed (%@:%ld)",
-                      diagnostic.domain, diagnostic.code)
-                dependencies.terminateApplication()
-            }
+        launchTask = Task { @MainActor [weak self] in await self?.open(store) }
+    }
+
+    /// Shows the notes, or the unlock panel when they are encrypted and locked.
+    private func open(_ store: WorkspaceStore) async {
+        let lock = await store.lockState()
+        guard lock == .open else {
+            showLocked(store, lock: lock)
+            return
+        }
+        do {
+            let snapshot = try await dependencies.loadStore(store)
+            encryptionIsOn = await store.vault != nil
+            setUp(store: store, snapshot: snapshot)
+        } catch {
+            let diagnostic = error as NSError
+            NSLog("BetterTot: storage initialization failed (%@:%ld)",
+                  diagnostic.domain, diagnostic.code)
+            dependencies.terminateApplication()
         }
     }
 
-    private func setUp(store: WorkspaceStore, snapshot: WorkspaceSnapshot) {
+    private func showLocked(_ store: WorkspaceStore, lock: WorkspaceLock) {
+        let item = installStatusItem()
+        installShortcut()
+        let menu = NSMenu()
+        let unlock = NSMenuItem(
+            title: "Unlock Notes…",
+            action: #selector(showUnlockPanel),
+            keyEquivalent: ""
+        )
+        unlock.target = self
+        menu.addItem(unlock)
+        menu.addItem(.separator())
+        menu.addItem(quitItem())
+        statusMenu = menu
+        unlockPanel = UnlockPanelController(
+            statusItem: item,
+            store: store,
+            lock: lock,
+            onUnlock: { [weak self] in
+                guard let self else { return }
+                unlockPanel = nil
+                await open(store)
+                panelController?.show()
+            },
+            onReset: { [weak self] in
+                guard let self else { return }
+                unlockPanel = nil
+                await open(dependencies.makeStore())
+                panelController?.show()
+            }
+        )
+    }
+
+    @objc private func showUnlockPanel() {
+        unlockPanel?.show()
+    }
+
+    /// Saves everything, then drops the notes and their key from memory.
+    @objc func lockNotes() {
+        Task { @MainActor in await lockAndWait() }
+    }
+
+    func lockAndWait() async {
+        guard encryptionIsOn, !isTerminating, let panelController, let store else { return }
+        panelController.dismiss(reason: .explicitClose)
+        // Locking must never cost an edit. Keep the notes open if they cannot be saved.
+        guard await dependencies.flushPanel(panelController) != .failed,
+              self.panelController === panelController else { return }
+        await dependencies.markCleanShutdown(store)
+        settingsController?.close()
+        settingsController = nil
+        self.panelController = nil
+        self.store = nil
+        let locked = dependencies.makeStore()
+        await showLocked(locked, lock: locked.lockState())
+    }
+
+    private func installStatusItem() -> NSStatusItem {
+        if let statusItem { return statusItem }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = MenuBarIcon.make()
         item.button?.target = self
         item.button?.action = #selector(statusItemClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
+        return item
+    }
 
+    private func togglePanel(reason: PanelDismissalReason) {
+        if let unlockPanel {
+            unlockPanel.toggle()
+        } else {
+            panelController?.toggle(reason: reason)
+        }
+    }
+
+    private func setUp(store: WorkspaceStore, snapshot: WorkspaceSnapshot) {
+        let item = installStatusItem()
         let controller = PanelController(
             statusItem: item,
             store: store,
@@ -184,10 +273,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelController = controller
         statusMenu = buildStatusMenu(controller: controller)
 
+        installShortcut()
+        self.store = store
+        startAutomaticUpdateCheckIfDue(controller: controller)
+        startBackupPreflight(store: store, controller: controller)
+    }
+
+    private func installShortcut() {
+        guard shortcutService == nil else { return }
         let scheduleMainAction = dependencies.scheduleMainAction
         let service = dependencies.makeShortcutService { [weak self] in
             scheduleMainAction {
-                self?.panelController?.toggle(reason: .globalShortcutToggle)
+                self?.togglePanel(reason: .globalShortcutToggle)
             }
         }
         do {
@@ -205,9 +302,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dependencies.presentShortcutFailureAlert(alert)
         }
         shortcutService = service
-        self.store = store
-        startAutomaticUpdateCheckIfDue(controller: controller)
-        startBackupPreflight(store: store, controller: controller)
     }
 
     // A minimal main menu so app-wide key equivalents (⌘Q, ⌘,) and standard
@@ -271,12 +365,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add("Export Current Pad…", #selector(PanelController.exportCurrentPad(_:)), target: controller)
         add("Export All Pads…", #selector(PanelController.exportAllPads(_:)), target: controller)
         menu.addItem(.separator())
+        if encryptionIsOn {
+            add("Lock Notes", #selector(lockNotes), target: self)
+        }
         add("Settings…", #selector(openSettings), target: self, key: ",")
         menu.addItem(.separator())
+        menu.addItem(quitItem())
+        return menu
+    }
+
+    private func quitItem() -> NSMenuItem {
         let quit = NSMenuItem(title: "Quit BetterTot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
-        menu.addItem(quit)
-        return menu
+        return quit
     }
 
     private func startAutomaticUpdateCheckIfDue(controller: PanelController) {
@@ -349,7 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dependencies.presentStatusMenu(statusItem)
             statusItem.menu = nil
         } else {
-            panelController?.toggle(reason: .statusItemToggle)
+            togglePanel(reason: .statusItemToggle)
         }
     }
 
@@ -358,7 +459,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentSettings(_ page: SettingsContentView.Page?) {
-        guard let store, let shortcutService, let panelController else { return }
+        guard let store, let shortcutService, let panelController else {
+            unlockPanel?.show()
+            return
+        }
         if settingsController == nil {
             let controller = dependencies.makeSettingsController(store, shortcutService)
             controller.connectPadCustomizationManager(panelController)
@@ -366,6 +470,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let store = self.store,
                       let panelController = self.panelController else { return }
                 self.startBackupPreflight(store: store, controller: panelController)
+            }
+            controller.onEncryptionDidChange = { [weak self] isOn in
+                guard let self, let panelController = self.panelController else { return }
+                encryptionIsOn = isOn
+                statusMenu = buildStatusMenu(controller: panelController)
             }
             settingsController = controller
         }

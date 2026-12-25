@@ -53,7 +53,7 @@ BetterTot stores hourly, daily, and manual snapshots only in:
 
 There is no folder picker, enable switch, local backup destination, or backup
 mirror. The backup files contain note text and workspace metadata in readable
-form. Hourly snapshots retain the newest 24, daily snapshots retain the newest
+form, unless you turn on encryption. Hourly snapshots retain the newest 24, daily snapshots retain the newest
 14, and manual snapshots remain until you remove them. Unknown files or an
 invalid ownership manifest block writes and pruning; BetterTot does not delete
 or adopt the unknown content.
@@ -70,7 +70,8 @@ are not exposed as a second backup destination in Settings.
 
 ## Where your data lives
 
-Everything is plain files on your Mac, readable without BetterTot:
+Everything is files on your Mac, readable without BetterTot unless you turn on
+encryption:
 
 | Path (under `~/Library/Application Support/BetterTot/`) | Contents |
 |---|---|
@@ -93,10 +94,20 @@ Operational events only (e.g. "pad save failed with POSIX error 28").
 
 ## Encryption
 
-BetterTot does **not** encrypt its files. They are protected exactly as well
-as the rest of your home directory (FileVault, file permissions, your
-backups). Do not store secrets in a scratchpad expecting BetterTot to
-protect them.
+Encryption is off by default. Without it, BetterTot's files are protected
+exactly as well as the rest of your home directory (FileVault, file
+permissions, your backups).
+
+With **Settings > Security > Encrypt Notes** on, pad files, crash-recovery
+files and new backups are encrypted with AES-256. Your password never leaves
+your Mac and BetterTot does not store it. If you lose it, nobody can recover
+your notes. You can only reset BetterTot and start with empty notes.
+
+These stay readable: pad names, colors and cursor positions in
+`workspace.json`, files you export, and backups made before you turned
+encryption on, unless you choose to delete them. Copies in Time Machine or in
+iCloud Drive's Recently Deleted can also remain. While the notes are unlocked,
+their text is in memory, as in any open document.
 
 ## Journal and backups outlive deletion
 

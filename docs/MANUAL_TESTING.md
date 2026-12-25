@@ -68,7 +68,7 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 
 ## Quick Bar
 
-- [ ] Shift-Command-Space opens the bar over another app, also in full screen, and typing
+- [ ] Option-Shift-Space opens the bar over another app, also in full screen, and typing
       goes into it at once. The other app stays active after Escape.
 - [ ] Command-Return adds the text to the note shown in the bar. Tab chooses the note.
 - [ ] A saved link gets its title and a short summary. Offline, the link alone is saved.

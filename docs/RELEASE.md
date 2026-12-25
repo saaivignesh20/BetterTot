@@ -15,6 +15,9 @@ notarize either artifact, create a GitHub Release, or publish a Homebrew Cask.
   Actions for 90 days.
 - Apple Developer Program access and App Store access are not required.
 - Public GitHub Release assets are not notarized macOS distributions.
+- Do not publish 0.7.0 from the tagged workflow. It is ad-hoc signed there, so iCloud
+  Keychain does not work. First add signing and notarization on the maintainer's Mac.
+  This waits until Apple corrects the name on the developer account.
 
 ## Prerequisites
 
@@ -49,6 +52,15 @@ local development, build the app and installer package, safely update
 `/Applications/BetterTot.app`, and relaunch the installed copy with:
 
 ```sh
+scripts/build-and-install.sh
+```
+
+To use iCloud Keychain, the app needs a Developer ID signature and a Developer ID
+provisioning profile. Without them it is ad-hoc signed and asks for the password:
+
+```sh
+BETTERTOT_SIGN_IDENTITY="Developer ID Application" \
+BETTERTOT_PROVISIONING_PROFILE="$HOME/.bettertot-signing/BetterTot.provisionprofile" \
 scripts/build-and-install.sh
 ```
 

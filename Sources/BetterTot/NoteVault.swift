@@ -9,6 +9,7 @@ enum VaultError: LocalizedError, Equatable {
     case damaged
     case randomUnavailable
     case touchIDUnavailable
+    case keychainUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +17,7 @@ enum VaultError: LocalizedError, Equatable {
         case .damaged: "The encrypted data is damaged and cannot be opened."
         case .randomUnavailable: "macOS could not create a secure key. Try again."
         case .touchIDUnavailable: "Touch ID is not available. Use your password."
+        case .keychainUnavailable: "The key could not be saved in iCloud Keychain."
         }
     }
 }
@@ -45,7 +47,8 @@ enum SealedData {
 }
 
 /// `vault.json`: the random key that encrypts the notes, itself encrypted with the
-/// password. Nothing in here opens a note without the password or this Mac's Touch ID.
+/// password. Nothing in here opens a note without the password, this Mac's Touch ID or
+/// the person's iCloud Keychain.
 struct VaultFile: Codable, Equatable, Sendable {
     static let fileName = "vault.json"
     static let minimumPasswordLength = 8
@@ -63,6 +66,8 @@ struct VaultFile: Codable, Equatable, Sendable {
     private(set) var rounds: UInt32
     private(set) var wrappedKey: Data
     var touchID: TouchIDKey?
+    /// The name of the key in iCloud Keychain, or nil when it is not kept there.
+    var keychainID: String?
     /// Set before the files are decrypted, so a crash part way can finish later.
     var isTurningOff = false
 
@@ -93,6 +98,7 @@ struct VaultFile: Codable, Equatable, Sendable {
     func changingPassword(to password: String, key: SymmetricKey) throws -> VaultFile {
         var changed = try VaultFile(password: password, key: key, rounds: rounds)
         changed.touchID = touchID
+        changed.keychainID = keychainID
         return changed
     }
 

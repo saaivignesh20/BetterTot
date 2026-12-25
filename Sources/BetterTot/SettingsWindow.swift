@@ -249,6 +249,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         for (control, action) in [
             (settingsView.encryptNotes, #selector(encryptNotesChanged)),
+            (settingsView.keychainUnlock, #selector(keychainUnlockChanged)),
             (settingsView.touchIDUnlock, #selector(touchIDUnlockChanged)),
             (settingsView.changePasswordButton, #selector(changePasswordPressed)),
         ] as [(NSControl, Selector)] {
@@ -331,6 +332,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let vault = await store.vault
         settingsView.setEncryption(
             isOn: vault != nil,
+            keychain: vault?.keychainID != nil,
+            keychainAvailable: store.keychain.isAvailable(),
             touchID: vault?.touchID != nil,
             touchIDAvailable: VaultFile.TouchIDKey.isAvailable,
             busy: encryptionTask != nil
@@ -520,7 +523,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 return {
                     try await store.turnOnEncryption(
                         password: choice.password,
-                        touchID: VaultFile.TouchIDKey.isAvailable
+                        touchID: VaultFile.TouchIDKey.isAvailable,
+                        keychain: store.keychain.isAvailable()
                     )
                     if choice.isChecked { try await store.replaceReadableBackups() }
                 }
@@ -534,6 +538,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 ) else { return nil }
                 return { try await store.turnOffEncryption(password: password) }
             }
+        }
+    }
+
+    @objc private func keychainUnlockChanged() {
+        let isOn = settingsView.keychainUnlock.state == .on
+        changeEncryption(failure: "Could not change iCloud Keychain.") { [store] in
+            { try await store.setKeychain(isOn) }
         }
     }
 

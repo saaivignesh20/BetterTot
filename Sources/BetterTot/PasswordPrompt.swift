@@ -18,6 +18,10 @@ enum PasswordPrompt {
         return run(alert) ? field.stringValue : nil
     }
 
+    static func confirm(title: String, message: String, button: String) -> Bool {
+        run(makeAlert(title: title, message: message, button: button))
+    }
+
     struct NewPassword {
         let current: String
         let password: String

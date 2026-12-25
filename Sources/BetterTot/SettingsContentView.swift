@@ -9,6 +9,7 @@ final class SettingsContentView: NSView {
     let smartDashes = NSSwitch()
     let writingTools = NSSwitch()
     let encryptNotes = NSSwitch()
+    let keychainUnlock = NSSwitch()
     let touchIDUnlock = NSSwitch()
     let changePasswordButton = SettingsContentView.actionButton(
         title: "Change Password…",
@@ -331,10 +332,22 @@ final class SettingsContentView: NSView {
         )
     }
 
-    /// Touch ID and the password only matter while encryption is on.
-    func setEncryption(isOn: Bool, touchID: Bool, touchIDAvailable: Bool, busy: Bool) {
+    /// The other rows only matter while encryption is on.
+    func setEncryption(
+        isOn: Bool,
+        keychain: Bool,
+        keychainAvailable: Bool,
+        touchID: Bool,
+        touchIDAvailable: Bool,
+        busy: Bool
+    ) {
         encryptNotes.state = isOn ? .on : .off
         encryptNotes.isEnabled = !busy
+        keychainUnlock.state = keychain ? .on : .off
+        keychainUnlock.isEnabled = isOn && !busy && (keychainAvailable || keychain)
+        keychainUnlock.toolTip = keychainAvailable
+            ? nil
+            : "This copy of BetterTot is not signed for iCloud Keychain."
         touchIDUnlock.state = touchID ? .on : .off
         touchIDUnlock.isEnabled = isOn && !busy && (touchIDAvailable || touchID)
         changePasswordButton.isEnabled = isOn && !busy
@@ -342,6 +355,11 @@ final class SettingsContentView: NSView {
 
     private func buildSecurityPage() -> NSView {
         configureSwitch(encryptNotes, identifier: "encrypt-notes", label: "Encrypt notes")
+        configureSwitch(
+            keychainUnlock,
+            identifier: "keychain-unlock",
+            label: "Unlock with iCloud Keychain"
+        )
         configureSwitch(touchIDUnlock, identifier: "touch-id-unlock", label: "Unlock with Touch ID")
         let warning = Self.detailLabel(
             "Keep your password safe. It cannot be recovered. If you forget it, you can only "
@@ -360,8 +378,13 @@ final class SettingsContentView: NSView {
                         control: encryptNotes
                     ),
                     settingRow(
+                        title: "Unlock with iCloud Keychain",
+                        detail: "Notes open by themselves and stay open when your Mac locks.",
+                        control: keychainUnlock
+                    ),
+                    settingRow(
                         title: "Unlock with Touch ID",
-                        detail: "Notes lock when your Mac locks and when BetterTot quits.",
+                        detail: "Use your fingerprint when BetterTot asks for your password.",
                         control: touchIDUnlock
                     ),
                     settingRow(

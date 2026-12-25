@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import BetterTot
 
@@ -186,6 +187,102 @@ final class EncryptionTests: XCTestCase {
         XCTAssertEqual(old.texts[pad], secret, "the old password still opens the trashed notes")
     }
 
+    // MARK: - iCloud Keychain
+
+    func testKeychainOpensTheNotesUntilThePersonLocksThem() async throws {
+        let keychain = FakeKeychain()
+        let (store, pad) = try await encryptedStore(keychain)
+        try await store.setKeychain(true)
+        XCTAssertEqual(keychain.count, 1)
+        try await store.changePassword(from: password, to: "new password")
+
+        let reopened = WorkspaceStore(root: root, keychain: keychain.access)
+        let opened = await reopened.unlockWithKeychain()
+        XCTAssertTrue(opened)
+        let snapshot = try await reopened.load()
+        XCTAssertEqual(snapshot.texts[pad], secret)
+
+        await reopened.removeKeyFromKeychain()
+        let locked = WorkspaceStore(root: root, keychain: keychain.access)
+        let openedAfterLock = await locked.unlockWithKeychain()
+        XCTAssertFalse(openedAfterLock)
+        try await locked.unlock(password: "new password")
+        XCTAssertEqual(keychain.count, 1, "unlocking puts the key back")
+
+        try await locked.setKeychain(false)
+        XCTAssertEqual(keychain.count, 0)
+        let last = WorkspaceStore(root: root, keychain: keychain.access)
+        let openedWhenOff = await last.unlockWithKeychain()
+        XCTAssertFalse(openedWhenOff)
+        try await last.unlock(password: "new password")
+        XCTAssertEqual(keychain.count, 0)
+    }
+
+    func testPasswordWorksWhenTheKeychainDoesNot() async throws {
+        let keychain = FakeKeychain()
+        let (store, pad) = try await encryptedStore(keychain)
+        keychain.isBroken = true
+        await assertThrows(VaultError.keychainUnavailable) { try await store.setKeychain(true) }
+        let id = await store.vault?.keychainID
+        XCTAssertNil(id, "a failed change leaves the setting off")
+
+        keychain.isBroken = false
+        try await store.setKeychain(true)
+        keychain.isBroken = true
+        let reopened = WorkspaceStore(root: root, keychain: keychain.access)
+        let opened = await reopened.unlockWithKeychain()
+        XCTAssertFalse(opened)
+        try await reopened.unlock(password: password)
+        let snapshot = try await reopened.load()
+        XCTAssertEqual(snapshot.texts[pad], secret)
+    }
+
+    func testTurningOffAndResetLeaveNoKeyInTheKeychain() async throws {
+        let keychain = FakeKeychain()
+        let (store, _) = try await encryptedStore(keychain)
+        try await store.turnOffEncryption(password: password)
+        try await store.turnOnEncryption(
+            password: password, touchID: false, keychain: true, rounds: rounds
+        )
+        XCTAssertEqual(keychain.count, 1)
+        try await store.turnOffEncryption(password: password)
+        XCTAssertEqual(keychain.count, 0)
+
+        try await store.turnOnEncryption(
+            password: password, touchID: false, keychain: true, rounds: rounds
+        )
+        try await store.reset { try FileManager.default.removeItem(at: $0) }
+        XCTAssertEqual(keychain.count, 0)
+    }
+
+    func testBackupOpensOnAnotherMacWithTheSameKeychain() async throws {
+        let keychain = FakeKeychain()
+        let (store, _) = try await encryptedStore(keychain)
+        try await store.setKeychain(true)
+        let backup = try await XCTUnwrapAsync(await store.createBackup(.manual))
+
+        let other = WorkspaceStore(
+            root: root.appendingPathComponent("other-mac"), keychain: keychain.access
+        )
+        let snapshot = try await other.load()
+        let controller = PanelController(statusItem: statusItem, store: other, snapshot: snapshot)
+        await store.removeKeyFromKeychain()
+        var result = await controller.restoreWorkspace(from: backup)
+        XCTAssertEqual(result, .needsPassword, "locked notes stay locked on every Mac")
+        try await WorkspaceStore(root: root, keychain: keychain.access).unlock(password: password)
+        result = await controller.restoreWorkspace(from: backup)
+        XCTAssertEqual(result, .restored(skipped: []))
+        XCTAssertEqual(controller.currentSourceText, secret)
+    }
+
+    /// Test builds are not signed for the keychain, like a copy built from source.
+    func testUnsignedBuildsReportNoKeychain() {
+        XCTAssertFalse(NotesKeychain.live.isAvailable())
+        XCTAssertNil(NotesKeychain.live.read("none"))
+        XCTAssertThrowsError(try NotesKeychain.live.save(.init(size: .bits256), "none"))
+        NotesKeychain.live.remove("none")
+    }
+
     func testUnlockPanelStaysAfterAWrongPassword() async throws {
         _ = try await encryptedStore()
         let store = WorkspaceStore(root: root)
@@ -237,8 +334,10 @@ final class EncryptionTests: XCTestCase {
     // MARK: - Helpers
 
     /// A workspace whose first pad holds the secret, with encryption on and no old backups.
-    private func encryptedStore() async throws -> (WorkspaceStore, PadID) {
-        let store = WorkspaceStore(root: root)
+    private func encryptedStore(
+        _ keychain: FakeKeychain = FakeKeychain()
+    ) async throws -> (WorkspaceStore, PadID) {
+        let store = WorkspaceStore(root: root, keychain: keychain.access)
         let pad = try await store.load().metadata.pads[0].id
         await store.commit(pad, text: secret, revision: 1)
         try FileManager.default.removeItem(at: root.appendingPathComponent("Backups"))
@@ -274,5 +373,25 @@ final class EncryptionTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? VaultError, expected, line: line)
         }
+    }
+}
+
+/// One person's iCloud Keychain, shared by every store that gets its `access`.
+final class FakeKeychain: @unchecked Sendable {
+    private let lock = NSLock()
+    private var keys: [String: SymmetricKey] = [:]
+    var isBroken = false
+    var count: Int { lock.withLock { keys.count } }
+
+    var access: NotesKeychain {
+        NotesKeychain(
+            isAvailable: { !self.isBroken },
+            read: { id in self.isBroken ? nil : self.lock.withLock { self.keys[id] } },
+            save: { key, id in
+                if self.isBroken { throw VaultError.keychainUnavailable }
+                self.lock.withLock { self.keys[id] = key }
+            },
+            remove: { id in self.lock.withLock { self.keys[id] = nil } }
+        )
     }
 }

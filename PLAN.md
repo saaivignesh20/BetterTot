@@ -891,7 +891,8 @@ Clipboard contents: ...
 
 ## Encryption
 
-Optional password encryption, Touch ID and locking shipped in 0.5.0 (see SPEC.md).
+Optional password encryption, Touch ID and locking shipped in 0.5.0, and iCloud Keychain
+is built for 0.7.0 (see SPEC.md).
 
 A later security release may add:
 

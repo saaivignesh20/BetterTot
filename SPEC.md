@@ -111,6 +111,7 @@ Sources/BetterTot/QuickBar.swift      The ask box as its own window
 Sources/BetterTot/WebPage.swift       Finds typed links and reads web pages
 Sources/BetterTot/StatusItemSession.swift
                                       Menu-bar highlight on macOS 27
+Sources/BetterTot/NotesKeychain.swift The notes key in iCloud Keychain
 Sources/BetterTot/NoteAssistant.swift On-device model access and prompt
 Sources/BetterTot/EditorFonts.swift   Font choices for Settings
 Sources/BetterTot/PadCustomization.swift
@@ -582,12 +583,20 @@ the controller's perspective.
   rewrites only this file.
 - Touch ID uses a second copy of the key, encrypted for a Secure Enclave key
   that stops working when the Mac's fingerprints change.
+- With Unlock with iCloud Keychain on, the key is also a synchronizable keychain item.
+  `vault.json` holds only its random name, `keychainID`. The app then opens the notes at
+  launch and keeps them open when the screen locks. Lock Notes removes the item, so a
+  restart does not open them, and the next unlock puts it back. Turning the setting or
+  encryption off, or a reset, removes it.
+- Only a build with a Developer ID signature and a provisioning profile can use iCloud
+  Keychain. In any other build, or when the item is missing, the password opens the notes.
 - `vault.json` is written before any note changes, and `isTurningOff` before any
   note is decrypted, so an interrupted change finishes at the next unlock.
-- Notes lock at quit, when the Mac's screen locks, and with Lock Notes in the
-  menu. Locking saves every pad first and stays open if a save fails.
+- Without iCloud Keychain, notes lock at quit, when the Mac's screen locks, and with
+  Lock Notes in the menu. Locking saves every pad first and stays open if a save fails.
 - An encrypted backup includes `vault.json` without the Touch ID copy, so the
-  password it was made with opens it on any Mac.
+  password it was made with opens it on any Mac. A Mac with the same iCloud Keychain
+  opens it without the password.
 - Readable backups made earlier are deleted only if the user asks, and only
   after a new encrypted backup was opened again.
 - A lost password cannot be recovered. Reset moves the local data folder to the

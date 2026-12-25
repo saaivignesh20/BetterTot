@@ -127,6 +127,10 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 - Turn on Encrypt Notes. Check that pad files are not readable in a text editor.
 - Lock the Mac, unlock it, then open BetterTot. Unlock with Touch ID.
 - Cancel Touch ID and unlock with the password. Try a wrong password first.
+- With a signed build, turn on Unlock with iCloud Keychain. Quit and reopen BetterTot,
+  then lock and unlock the Mac. The notes open without a question both times.
+- Choose Lock Notes, then quit and reopen BetterTot. It asks for the password.
+- On a second Mac with the same Apple account, restore the backup. It asks for no password.
 - Turn encryption off. Check that every note is still there.
 - Choose Forgot password? and Reset. The old folder is in the Trash.
 

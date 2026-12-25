@@ -17,6 +17,7 @@ actor WorkspaceStore {
     let backupRepositoryLocation: BackupRepositoryLocation
     let legacyBackupDirectories: [URL]
     let backupRepositoryLocationResolver: (any ICloudBackupLocationResolving)?
+    let keychain: NotesKeychain
     private var metadata: WorkspaceMetadata?
     private var journaledRevisions: [PadID: UInt64] = [:]
     /// Both are set while encryption is on and the workspace is unlocked.
@@ -31,9 +32,11 @@ actor WorkspaceStore {
         root: URL,
         backupRepositoryLocation: BackupRepositoryLocation? = nil,
         backupRepositoryLocationResolver: (any ICloudBackupLocationResolving)? = nil,
-        legacyBackupDirectories: [URL] = []
+        legacyBackupDirectories: [URL] = [],
+        keychain: NotesKeychain = .live
     ) {
         self.root = root
+        self.keychain = keychain
         self.backupRepositoryLocation = backupRepositoryLocation
             ?? backupRepositoryLocationResolver?.resolve()
             ?? .available(root.appendingPathComponent("Backups", isDirectory: true))

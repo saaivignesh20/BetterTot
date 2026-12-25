@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         DistributedNotificationCenter.default().addObserver(
             self,
-            selector: #selector(lockNotes),
+            selector: #selector(screenDidLock),
             name: Notification.Name("com.apple.screenIsLocked"),
             object: nil
         )
@@ -180,7 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Shows the notes, or the unlock panel when they are encrypted and locked.
     private func open(_ store: WorkspaceStore) async {
         let lock = await store.lockState()
-        guard lock == .open else {
+        var isOpen = lock == .open
+        if case .locked = lock { isOpen = await store.unlockWithKeychain() }
+        guard isOpen else {
             showLocked(store, lock: lock)
             return
         }
@@ -233,11 +235,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         unlockPanel?.show()
     }
 
-    /// Saves everything, then drops the notes and their key from memory.
-    @objc func lockNotes() {
-        Task { @MainActor in await lockAndWait() }
+    @objc private func lockNotes() {
+        Task { @MainActor in await askAndLock() }
     }
 
+    /// Someone whose notes always open by themselves may not remember the password.
+    func askAndLock() async {
+        if await store?.vault?.keychainID != nil {
+            guard PasswordPrompt.confirm(
+                title: "Lock Notes?",
+                message: "You will need your BetterTot password or Touch ID to open them again. "
+                    + "A forgotten password cannot be recovered.",
+                button: "Lock"
+            ) else { return }
+        }
+        await lockAndWait()
+    }
+
+    @objc private func screenDidLock() {
+        Task { @MainActor in await lockForScreen() }
+    }
+
+    /// With iCloud Keychain, the Mac's own login protects the notes.
+    func lockForScreen() async {
+        guard await store?.vault?.keychainID == nil else { return }
+        await lockAndWait()
+    }
+
+    /// Saves everything, then drops the notes and their key from memory.
     func lockAndWait() async {
         guard encryptionIsOn, !isTerminating, let panelController, let store else { return }
         quickBar?.close()
@@ -246,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard await dependencies.flushPanel(panelController) != .failed,
               self.panelController === panelController else { return }
         await dependencies.markCleanShutdown(store)
+        await store.removeKeyFromKeychain()
         settingsController?.close()
         settingsController = nil
         quickBar = nil

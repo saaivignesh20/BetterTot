@@ -23,18 +23,28 @@ extension WorkspaceStore {
 
     func unlock(password: String) throws {
         let file = try Self.readVault(at: vaultURL)
-        try finishUnlock(file, key: file.unlock(password: password))
+        finishUnlock(file, key: try file.unlock(password: password))
     }
 
     func unlockWithTouchID() throws {
         let file = try Self.readVault(at: vaultURL)
         guard let touchID = file.touchID else { throw VaultError.touchIDUnavailable }
-        try finishUnlock(file, key: touchID.unlock())
+        finishUnlock(file, key: try touchID.unlock())
     }
 
-    private func finishUnlock(_ file: VaultFile, key: SymmetricKey) throws {
+    /// Returns false when the notes need the password or Touch ID.
+    func unlockWithKeychain() -> Bool {
+        guard let file = try? Self.readVault(at: vaultURL), let id = file.keychainID,
+              let key = keychain.read(id) else { return false }
+        finishUnlock(file, key: key)
+        return true
+    }
+
+    private func finishUnlock(_ file: VaultFile, key: SymmetricKey) {
         vault = file
         self.key = key
+        // Locking took the key out of iCloud Keychain.
+        if let id = file.keychainID { try? keychain.save(key, id) }
         do {
             // The app may have closed while encryption was being switched on or off.
             if file.isTurningOff {
@@ -57,11 +67,13 @@ extension WorkspaceStore {
     func turnOnEncryption(
         password: String,
         touchID: Bool,
+        keychain usesKeychain: Bool = false,
         rounds: UInt32 = VaultFile.defaultRounds
     ) throws {
         guard key == nil else { return }
         var (file, newKey) = try VaultFile.create(password: password, rounds: rounds)
         if touchID { file.touchID = try .create(for: newKey) }
+        if usesKeychain { file.keychainID = try saveInKeychain(newKey) }
         try write(file)
         key = newKey
         try encryptFiles()
@@ -86,6 +98,26 @@ extension WorkspaceStore {
         try write(file)
     }
 
+    func setKeychain(_ enabled: Bool) throws {
+        guard var file = vault, let key else { return }
+        let old = file.keychainID
+        file.keychainID = enabled ? try saveInKeychain(key) : nil
+        try write(file)
+        if let old { keychain.remove(old) }
+    }
+
+    private func saveInKeychain(_ key: SymmetricKey) throws -> String {
+        let id = UUID().uuidString
+        try keychain.save(key, id)
+        return id
+    }
+
+    /// Call when the person locks the notes. Otherwise a restart would open them again.
+    /// The next unlock puts the key back.
+    func removeKeyFromKeychain() {
+        if let id = vault?.keychainID { keychain.remove(id) }
+    }
+
     /// For a forgotten password. The locked notes go to the Trash, where the password
     /// still opens them if the person remembers it. iCloud backups stay.
     func reset(
@@ -93,7 +125,9 @@ extension WorkspaceStore {
             try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
         }
     ) throws {
+        let file = try? Self.readVault(at: vaultURL)
         try trash(root)
+        if let id = file?.keychainID { keychain.remove(id) }
         vault = nil
         key = nil
     }
@@ -128,7 +162,8 @@ extension WorkspaceStore {
     }
 
     /// The key for a backup, or nil when its files are readable. It may be from another
-    /// Mac or from before a reset, and then it needs the password it was made with.
+    /// Mac or from before a reset. Then iCloud Keychain may have its key, and otherwise it
+    /// needs the password it was made with.
     func backupKey(for directory: URL, password: String?) throws -> SymmetricKey? {
         guard let sealed = files(in: directory).first(where: {
             $0.pathExtension == "txt" && Self.isSealedFile($0)
@@ -137,6 +172,10 @@ extension WorkspaceStore {
             return key
         }
         let file = try Self.readVault(at: directory.appendingPathComponent(VaultFile.fileName))
+        if let key = file.keychainID.flatMap(keychain.read),
+           (try? SealedData.open(Data(contentsOf: sealed), with: key)) != nil {
+            return key
+        }
         guard let password else { throw VaultError.wrongPassword }
         return try file.unlock(password: password)
     }
@@ -192,6 +231,7 @@ extension WorkspaceStore {
         }
         try rewriteJournals { $0 }
         try FileManager.default.removeItem(at: vaultURL)
+        removeKeyFromKeychain()
         vault = nil
         key = nil
     }

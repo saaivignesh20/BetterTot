@@ -111,6 +111,12 @@ files and new backups are encrypted with AES-256. Your password never leaves
 your Mac and BetterTot does not store it. If you lose it, nobody can recover
 your notes. You can only reset BetterTot and start with empty notes.
 
+With **Unlock with iCloud Keychain** on, BetterTot also saves the key to your notes in
+iCloud Keychain. Apple encrypts it end to end and syncs it to the Macs you are signed in
+to. Your notes then open by themselves, so anyone who uses your Mac while it is
+unlocked can read them. Choose Lock Notes to take the key out of iCloud Keychain until
+you unlock them again.
+
 These stay readable: pad names, colors and cursor positions in
 `workspace.json`, files you export, and backups made before you turned
 encryption on, unless you choose to delete them. Copies in Time Machine or in

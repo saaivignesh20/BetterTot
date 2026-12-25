@@ -3,6 +3,12 @@ import AppKit
 /// Standard macOS password dialogs.
 @MainActor
 enum PasswordPrompt {
+    /// Shows the dialog and returns whether the person confirmed it. Tests replace it.
+    static var run: @MainActor (NSAlert) -> Bool = { alert in
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     static func ask(title: String, message: String, button: String) -> String? {
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.placeholderString = "Password"
@@ -79,10 +85,5 @@ enum PasswordPrompt {
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         return alert
-    }
-
-    private static func run(_ alert: NSAlert) -> Bool {
-        NSApp.activate(ignoringOtherApps: true)
-        return alert.runModal() == .alertFirstButtonReturn
     }
 }

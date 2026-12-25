@@ -205,10 +205,33 @@ final class EncryptionTests: XCTestCase {
         XCTAssertEqual(unlocks, 1)
     }
 
-    func testNewPasswordRules() {
-        XCTAssertNotNil(PasswordPrompt.problem(password: "short", repeated: "short"))
-        XCTAssertNotNil(PasswordPrompt.problem(password: password, repeated: "correct house"))
-        XCTAssertNil(PasswordPrompt.problem(password: password, repeated: password))
+    func testNewPasswordIsAskedAgainUntilBothEntriesMatch() throws {
+        let original = PasswordPrompt.run
+        defer { PasswordPrompt.run = original }
+        let entries = [("short", "short"), (password, "correct house"), (password, password)]
+        var messages: [String] = []
+        PasswordPrompt.run = { alert in
+            let fields = (alert.accessoryView as? NSStackView)?.arrangedSubviews
+                .compactMap { $0 as? NSSecureTextField } ?? []
+            let entry = entries[messages.count]
+            messages.append(alert.informativeText)
+            fields.first?.stringValue = entry.0
+            fields.last?.stringValue = entry.1
+            return true
+        }
+        let choice = try XCTUnwrap(
+            PasswordPrompt.choose(title: "Encrypt", message: "Keep it safe.", button: "Encrypt")
+        )
+        XCTAssertEqual(choice.password, password)
+        XCTAssertEqual(messages, [
+            "Keep it safe.",
+            "Use at least 8 characters.\n\nKeep it safe.",
+            "The two passwords are different.\n\nKeep it safe.",
+        ])
+
+        PasswordPrompt.run = { _ in false }
+        XCTAssertNil(PasswordPrompt.choose(title: "", message: "", button: "OK"))
+        XCTAssertNil(PasswordPrompt.ask(title: "", message: "", button: "OK"))
     }
 
     // MARK: - Helpers

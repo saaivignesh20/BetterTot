@@ -46,7 +46,7 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertNil(SettingsKeys.storedLegacyBackupDirectory(in: defaults))
     }
 
-    func testSettingsContentViewBuildsFiveSidebarPages() throws {
+    func testSettingsContentViewBuildsSixSidebarPages() throws {
         let view = SettingsContentView()
         let subviews = allSubviews(of: view)
 
@@ -54,13 +54,13 @@ final class SettingsWindowTests: XCTestCase {
             subviews.filter {
                 $0.identifier?.rawValue.hasPrefix("settings-page-") == true
             }.count,
-            5
+            6
         )
         XCTAssertEqual(
             subviews.compactMap { $0 as? NSButton }.filter {
                 $0.identifier?.rawValue.hasPrefix("settings-navigation-") == true
             }.count,
-            5
+            6
         )
     }
 
@@ -331,7 +331,49 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(preview.font?.pointSize, 17)
     }
 
-    func testVerticalSidebarSwitchesBetweenFiveSettingsPages() async throws {
+    func testEncryptionChangeUpdatesTheSecurityPage() async throws {
+        let store = WorkspaceStore(root: root.appendingPathComponent("encrypted"))
+        let snapshot = try await store.load()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let panel = PanelController(statusItem: item, store: store, snapshot: snapshot)
+        var errors: [String] = []
+        let controller = SettingsWindowController(
+            store: store,
+            shortcutService: ShortcutServiceStub(currentShortcut: .defaultShortcut),
+            defaults: defaults,
+            showError: { errors.append("\($0) \($1)") }
+        )
+        controller.connectPadCustomizationManager(panel)
+        var reported: [Bool] = []
+        controller.onEncryptionDidChange = { reported.append($0) }
+        let views = allSubviews(of: try XCTUnwrap(controller.window?.contentView))
+        func control(_ identifier: String) throws -> NSControl {
+            try XCTUnwrap(views.first { $0.identifier?.rawValue == identifier } as? NSControl)
+        }
+        let encrypt = try XCTUnwrap(control("encrypt-notes") as? NSSwitch)
+
+        await controller.refreshEncryption()
+        XCTAssertEqual(encrypt.state, .off)
+        XCTAssertFalse(try control("change-password").isEnabled)
+
+        controller.changeEncryption(failure: "On") {
+            { try await store.turnOnEncryption(password: "correct horse", touchID: false, rounds: 1_000) }
+        }
+        await controller.waitForEncryptionChange()
+        XCTAssertEqual(encrypt.state, .on)
+        XCTAssertTrue(try control("change-password").isEnabled)
+
+        controller.changeEncryption(failure: "Off failed.") {
+            { try await store.turnOffEncryption(password: "wrong horse") }
+        }
+        await controller.waitForEncryptionChange()
+        XCTAssertEqual(encrypt.state, .on, "a wrong password keeps encryption on")
+        XCTAssertEqual(errors, ["Off failed. That password is not correct."])
+        XCTAssertEqual(reported, [true, true])
+    }
+
+    func testVerticalSidebarSwitchesBetweenSixSettingsPages() async throws {
         defaults.register(defaults: SettingsKeys.defaults)
         let controller = try await makeController(
             shortcutService: ShortcutServiceStub(currentShortcut: .defaultShortcut)
@@ -347,16 +389,19 @@ final class SettingsWindowTests: XCTestCase {
                 .compactMap { $0 as? NSStackView }
                 .first { $0.identifier?.rawValue == "settings-navigation" }
         )
-        XCTAssertEqual(buttons.count, 5)
+        XCTAssertEqual(buttons.count, 6)
         XCTAssertEqual(navigation.accessibilityRole(), .radioGroup)
         XCTAssertEqual(
             buttons.map { $0.accessibilityLabel() ?? "" },
-            ["General", "Pads", "Editor", "Storage", "Updates"]
+            ["General", "Pads", "Editor", "Storage", "Security", "Updates"]
         )
         let titles = try buttons.map { button in
             try XCTUnwrap(button.subviews.compactMap { $0 as? NSTextField }.first)
         }
-        XCTAssertEqual(titles.map(\.stringValue), ["General", "Pads", "Editor", "Storage", "Updates"])
+        XCTAssertEqual(
+            titles.map(\.stringValue),
+            ["General", "Pads", "Editor", "Storage", "Security", "Updates"]
+        )
         XCTAssertNotNil(buttons[0].layer?.backgroundColor)
         XCTAssertTrue(buttons.dropFirst().allSatisfy { $0.layer?.backgroundColor == nil })
         for button in buttons {
@@ -368,7 +413,7 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertTrue(button.hitTest(hitPoint) === button)
         }
         XCTAssertTrue(buttons.allSatisfy { $0.accessibilityRole() == .radioButton })
-        XCTAssertEqual(buttons.map(\.state), [.on, .off, .off, .off, .off])
+        XCTAssertEqual(buttons.map(\.state), [.on, .off, .off, .off, .off, .off])
         XCTAssertTrue(buttons.allSatisfy { $0.frame.width > $0.frame.height })
         XCTAssertLessThan(
             buttons.map(\.frame.midX).max()! - buttons.map(\.frame.midX).min()!,
@@ -412,7 +457,7 @@ final class SettingsWindowTests: XCTestCase {
             keyCode: 125
         ))
         buttons[0].keyDown(with: downArrow)
-        XCTAssertEqual(buttons.map(\.state), [.off, .on, .off, .off, .off])
+        XCTAssertEqual(buttons.map(\.state), [.off, .on, .off, .off, .off, .off])
         XCTAssertNil(buttons[0].layer?.backgroundColor)
         XCTAssertNotNil(buttons[1].layer?.backgroundColor)
         XCTAssertTrue(buttons[1].acceptsFirstResponder)
@@ -432,14 +477,14 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertEqual(visiblePages.count, 1)
             XCTAssertEqual(
                 visiblePages.first?.identifier?.rawValue,
-                "settings-page-\(["general", "pads", "editor", "storage", "updates"][index])"
+                "settings-page-\(["general", "pads", "editor", "storage", "security", "updates"][index])"
             )
         }
 
         buttons[3].performClick(nil)
         XCTAssertTrue(controller.window?.firstResponder === buttons[3])
         buttons[3].keyDown(with: downArrow)
-        XCTAssertEqual(buttons.map(\.state), [.off, .off, .off, .off, .on])
+        XCTAssertEqual(buttons.map(\.state), [.off, .off, .off, .off, .on, .off])
         XCTAssertTrue(controller.window?.firstResponder === buttons[4])
     }
 

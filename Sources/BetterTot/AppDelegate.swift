@@ -8,11 +8,13 @@ protocol SettingsPresenting: AnyObject {
     func present()
     func present(_ page: SettingsContentView.Page)
     func connectPadCustomizationManager(_ manager: any PadCustomizationManaging)
+    func connectQuickBarShortcut(_ service: GlobalShortcutService)
 }
 
 extension SettingsPresenting {
     func present(_ page: SettingsContentView.Page) { present() }
     func connectPadCustomizationManager(_ manager: any PadCustomizationManaging) {}
+    func connectQuickBarShortcut(_ service: GlobalShortcutService) {}
 }
 
 extension SettingsWindowController: SettingsPresenting {}
@@ -24,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let makeStore: @MainActor () -> WorkspaceStore
         let loadStore: @MainActor (WorkspaceStore) async throws -> WorkspaceSnapshot
         let makeShortcutService: @MainActor (@escaping () -> Void) -> GlobalShortcutService
+        let makeQuickBarShortcutService: @MainActor (@escaping () -> Void) -> GlobalShortcutService
         let scheduleMainAction: (@escaping @MainActor () -> Void) -> Void
         let makeSettingsController: @MainActor (WorkspaceStore, GlobalShortcutService) -> SettingsPresenting
         let currentEvent: @MainActor () -> NSEvent?
@@ -63,6 +66,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             makeShortcutService: @escaping @MainActor (@escaping () -> Void) -> GlobalShortcutService = {
                 CarbonGlobalShortcutService(onPress: $0)
+            },
+            makeQuickBarShortcutService: @escaping @MainActor (
+                @escaping () -> Void
+            ) -> GlobalShortcutService = {
+                CarbonGlobalShortcutService(id: 2, onPress: $0)
             },
             scheduleMainAction: @escaping (@escaping @MainActor () -> Void) -> Void = { action in
                 Task { @MainActor in action() }
@@ -113,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.makeStore = makeStore
             self.loadStore = loadStore
             self.makeShortcutService = makeShortcutService
+            self.makeQuickBarShortcutService = makeQuickBarShortcutService
             self.scheduleMainAction = scheduleMainAction
             self.makeSettingsController = makeSettingsController
             self.currentEvent = currentEvent
@@ -132,6 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var statusItem: NSStatusItem?
     private(set) var panelController: PanelController?
     private(set) var shortcutService: GlobalShortcutService?
+    private(set) var quickBarShortcutService: GlobalShortcutService?
+    private(set) var quickBar: QuickBarController?
     private(set) var store: WorkspaceStore?
     private(set) var settingsController: SettingsPresenting?
     private(set) var statusMenu: NSMenu?
@@ -229,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func lockAndWait() async {
         guard encryptionIsOn, !isTerminating, let panelController, let store else { return }
+        quickBar?.close()
         panelController.dismiss(reason: .explicitClose)
         // Locking must never cost an edit. Keep the notes open if they cannot be saved.
         guard await dependencies.flushPanel(panelController) != .failed,
@@ -236,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await dependencies.markCleanShutdown(store)
         settingsController?.close()
         settingsController = nil
+        quickBar = nil
         self.panelController = nil
         self.store = nil
         let locked = dependencies.makeStore()
@@ -250,7 +263,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.action = #selector(statusItemClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
+        setExpandedInterfaceDelegate(on: item)
         return item
+    }
+
+    private func setExpandedInterfaceDelegate(on item: NSStatusItem) {
+        #if compiler(>=6.4)
+            if #available(macOS 27.0, *) { item.expandedInterfaceDelegate = self }
+        #endif
+    }
+
+    /// Shows the menu once. The delegate is off meanwhile, because macOS would also start
+    /// a session for the menu and open the panel.
+    private func presentStatusMenu() {
+        guard let statusItem, let statusMenu else { return }
+        #if compiler(>=6.4)
+            if #available(macOS 27.0, *) { statusItem.expandedInterfaceDelegate = nil }
+        #endif
+        statusItem.menu = statusMenu
+        dependencies.presentStatusMenu(statusItem)
+        statusItem.menu = nil
+        setExpandedInterfaceDelegate(on: statusItem)
+    }
+
+    private var isMenuGesture: Bool {
+        let event = dependencies.currentEvent()
+        switch event?.type {
+        case .rightMouseDown, .rightMouseUp: return true
+        case .leftMouseDown, .leftMouseUp: return event?.modifierFlags.contains(.control) == true
+        default: return false
+        }
+    }
+
+    /// macOS 27 asks for the panel, after a click or a keyboard choice in the menu bar.
+    func beginStatusItemSession() {
+        // Opened with the keyboard shortcut, which starts the session after the panel.
+        if unlockPanel?.isVisible == true { return }
+        if let panelController, panelController.isVisible, !panelController.isPinnedOpen { return }
+        if isMenuGesture {
+            StatusItemSession.end(on: statusItem)
+            // The session has to end before the menu can open.
+            dependencies.scheduleMainAction { [weak self] in self?.presentStatusMenu() }
+        } else {
+            // Brings a pinned panel to the front, and opens anything else.
+            togglePanel(reason: .statusItemToggle)
+        }
+    }
+
+    func endStatusItemSession() {
+        if unlockPanel?.isVisible == true { unlockPanel?.hide() }
+        if panelController?.isVisible == true {
+            panelController?.dismiss(reason: .statusItemToggle)
+        }
     }
 
     private func togglePanel(reason: PanelDismissalReason) {
@@ -271,6 +335,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         controller.onOpenSettings = { [weak self] in self?.openSettings(nil) }
         panelController = controller
+        quickBar = QuickBarController { [unowned controller] close in
+            controller.makeQuickBarModel(close: close)
+        }
         statusMenu = buildStatusMenu(controller: controller)
 
         installShortcut()
@@ -302,6 +369,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dependencies.presentShortcutFailureAlert(alert)
         }
         shortcutService = service
+
+        let quickBarService = dependencies.makeQuickBarShortcutService { [weak self] in
+            scheduleMainAction { self?.toggleQuickBar() }
+        }
+        do {
+            try quickBarService.register(SettingsKeys.loadShortcut(
+                from: dependencies.defaults,
+                key: SettingsKeys.quickBarShortcut
+            ))
+        } catch {
+            // Settings shows that it is not set. The app works without it.
+            let diagnostic = error as NSError
+            NSLog("BetterTot: quick bar shortcut registration failed (%@:%ld)",
+                  diagnostic.domain, diagnostic.code)
+        }
+        quickBarShortcutService = quickBarService
+    }
+
+    private func toggleQuickBar() {
+        if let unlockPanel {
+            unlockPanel.toggle()
+        } else {
+            quickBar?.toggle()
+        }
     }
 
     // A minimal main menu so app-wide key equivalents (⌘Q, ⌘,) and standard
@@ -441,15 +532,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func statusItemClicked() {
-        let event = dependencies.currentEvent()
-        let isMenuGesture = event?.type == .rightMouseUp
-            || (event?.type == .leftMouseUp && event?.modifierFlags.contains(.control) == true)
-        if isMenuGesture, let statusItem, let statusMenu {
-            // standard trick: attach the menu, click, detach so left-click stays a toggle
-            statusItem.menu = statusMenu
-            dependencies.presentStatusMenu(statusItem)
-            statusItem.menu = nil
-        } else {
+        if isMenuGesture {
+            presentStatusMenu()
+        } else if !StatusItemSession.isSupported {
             togglePanel(reason: .statusItemToggle)
         }
     }
@@ -466,6 +551,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsController == nil {
             let controller = dependencies.makeSettingsController(store, shortcutService)
             controller.connectPadCustomizationManager(panelController)
+            if let quickBarShortcutService {
+                controller.connectQuickBarShortcut(quickBarShortcutService)
+            }
             controller.onBackupRepositoryDidChange = { [weak self] in
                 guard let self, let store = self.store,
                       let panelController = self.panelController else { return }

@@ -16,6 +16,7 @@ final class SettingsContentView: NSView {
         identifier: "change-password"
     )
     let shortcutButton = NSButton(title: "", target: nil, action: nil)
+    let quickBarShortcutButton = NSButton(title: "", target: nil, action: nil)
     let fontFamilyButton = NSPopUpButton(frame: .zero, pullsDown: false)
     let fontSizeButton = NSPopUpButton(frame: .zero, pullsDown: false)
     let fontPreview = NSTextField(labelWithString: "Buy milk, call Sam, ship the build. 0123456789")
@@ -227,10 +228,15 @@ final class SettingsContentView: NSView {
     private func buildGeneralPage() -> NSView {
         launchAtLogin.identifier = NSUserInterfaceItemIdentifier("launch-at-login")
         launchAtLogin.setAccessibilityLabel("Launch at login")
-        shortcutButton.identifier = NSUserInterfaceItemIdentifier("global-shortcut")
-        Self.applyCommandButtonStyle(to: shortcutButton)
-        shortcutButton.setAccessibilityLabel("Global shortcut")
-        shortcutButton.setContentHuggingPriority(.required, for: .horizontal)
+        for (button, identifier, label) in [
+            (shortcutButton, "global-shortcut", "Global shortcut"),
+            (quickBarShortcutButton, "quick-bar-shortcut", "Quick bar shortcut"),
+        ] {
+            button.identifier = NSUserInterfaceItemIdentifier(identifier)
+            Self.applyCommandButtonStyle(to: button)
+            button.setAccessibilityLabel(label)
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
 
         return page(
             .general,
@@ -247,6 +253,11 @@ final class SettingsContentView: NSView {
                         title: "Global Shortcut",
                         detail: "Show or hide the scratchpad.",
                         control: shortcutButton
+                    ),
+                    settingRow(
+                        title: "Quick Bar",
+                        detail: "Ask, write a note or save a link from any app.",
+                        control: quickBarShortcutButton
                     ),
                 ]),
             ]

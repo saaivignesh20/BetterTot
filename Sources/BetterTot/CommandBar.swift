@@ -3,27 +3,38 @@ import SwiftUI
 /// A one-line glass box over the note. It grows only for matches or an answer.
 struct CommandBar: View {
     @ObservedObject var model: CommandBarModel
+    /// The quick bar in the middle of the screen, with the question on top.
+    var isLarge = false
 
     var body: some View {
-        let items = model.items
         VStack(spacing: 0) {
-            if let answer = model.answer {
-                answerView(answer)
-                Hairline()
-            } else if !items.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        CommandRow(item: item, isSelected: index == model.selection)
-                    }
-                }
-                .padding(5)
-                Hairline()
+            if isLarge {
+                queryRow
+                if model.answer != nil || !model.items.isEmpty { Hairline() }
             }
-            queryRow
+            results
+            if !isLarge { queryRow }
         }
-        .modifier(GlassSurface(cornerRadius: 14))
+        .modifier(GlassSurface(cornerRadius: isLarge ? 20 : 14))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Ask AI")
+        .accessibilityLabel(isLarge ? "Quick bar" : "Ask AI")
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        let items = model.items
+        if let answer = model.answer {
+            answerView(answer)
+            if !isLarge { Hairline() }
+        } else if !items.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    CommandRow(item: item, isSelected: index == model.selection)
+                }
+            }
+            .padding(5)
+            if !isLarge { Hairline() }
+        }
     }
 
     private var queryRow: some View {
@@ -32,21 +43,30 @@ struct CommandBar: View {
                 .foregroundStyle(.primary.opacity(0.6))
                 .accessibilityHidden(true)
             QueryField(
-                placeholder: model.canAsk ? "Ask AI" : "Search notes and commands",
+                placeholder: model.placeholder,
+                fontSize: isLarge ? 18 : 13,
                 text: $model.query
             )
             if model.answer?.isRunning == true {
                 ProgressView().controlSize(.small)
             }
-            if model.canAsk {
+            if let target = model.captureTitle {
+                HintButton(title: target, keys: ["⇥"], action: model.nextTarget)
+                    .help("Choose the note to save to")
+                    .accessibilityLabel("Save to \(target)")
+                if model.answer == nil {
+                    HintButton(title: "Save", keys: ["⌘↩"], action: model.save)
+                }
+            } else if model.canAsk {
                 HintButton(title: model.scopeTitle, keys: ["⇥"], action: model.toggleScope)
                     .help("Switch between this note and all notes")
                     .accessibilityLabel("Ask about \(model.scopeTitle)")
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 5)
-        .frame(height: 36)
+        .font(.system(size: isLarge ? 16 : 13))
+        .padding(.leading, isLarge ? 18 : 12)
+        .padding(.trailing, isLarge ? 10 : 5)
+        .frame(height: isLarge ? 56 : 36)
     }
 
     @ViewBuilder
@@ -60,12 +80,16 @@ struct CommandBar: View {
                 .padding(.vertical, 9)
         } else {
             VStack(spacing: 2) {
-                AnswerText(text: model.render(answer.text))
+                AnswerText(text: model.render(answer.text), maximumHeight: isLarge ? 300 : 180)
                 if answer.isReady {
                     HStack(spacing: 2) {
                         Spacer(minLength: 0)
                         HintButton(title: "Copy", keys: ["⌘C"], action: model.copyAnswer)
-                        HintButton(title: "Add to Note", keys: ["↩"], action: model.insertAnswer)
+                        HintButton(
+                            title: model.captureTitle.map { "Add to \($0)" } ?? "Add to Note",
+                            keys: ["↩"],
+                            action: model.insertAnswer
+                        )
                     }
                     .padding(.trailing, 5)
                 }
@@ -80,6 +104,7 @@ struct CommandBar: View {
 /// work in a hosting view inside this panel: the cursor stays in the note.
 private struct QueryField: NSViewRepresentable {
     let placeholder: String
+    let fontSize: CGFloat
     @Binding var text: String
 
     final class Field: NSTextField {
@@ -105,7 +130,7 @@ private struct QueryField: NSViewRepresentable {
     func makeNSView(context: Context) -> Field {
         let field = Field()
         field.placeholderString = placeholder
-        field.font = .systemFont(ofSize: 13)
+        field.font = .systemFont(ofSize: fontSize)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -250,6 +275,7 @@ private struct GlassSurface: ViewModifier {
 /// Shows Markdown with the editor's own styling, which SwiftUI `Text` cannot draw.
 private struct AnswerText: NSViewRepresentable {
     let text: NSAttributedString
+    let maximumHeight: CGFloat
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSTextView.scrollableTextView()
@@ -270,7 +296,7 @@ private struct AnswerText: NSViewRepresentable {
         textView.textStorage?.setAttributedString(text)
     }
 
-    /// As tall as the answer, up to about half of the panel.
+    /// As tall as the answer, up to the limit.
     func sizeThatFits(
         _ proposal: ProposedViewSize,
         nsView scrollView: NSScrollView,
@@ -284,6 +310,9 @@ private struct AnswerText: NSViewRepresentable {
             with: NSSize(width: width - 2 * (inset.width + padding), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
-        return CGSize(width: width, height: min(180, ceil(bounds.height) + 2 * inset.height))
+        return CGSize(
+            width: width,
+            height: min(maximumHeight, ceil(bounds.height) + 2 * inset.height)
+        )
     }
 }

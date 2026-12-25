@@ -496,6 +496,9 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
 
     // MARK: - Show / dismiss (the only dismissal paths, plan §5.3)
 
+    var isVisible: Bool { panel.isVisible }
+    var isPinnedOpen: Bool { isPinned && panel.isVisible }
+
     func toggle(reason: PanelDismissalReason) {
         if panel.isVisible {
             if isPinned {
@@ -540,6 +543,15 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
     }
 
     private func updateStatusItemAppearance(visible: Bool) {
+        if StatusItemSession.isSupported {
+            // Pinned panels stay open without a session, like any other window.
+            if visible {
+                StatusItemSession.begin(on: statusItem)
+            } else {
+                StatusItemSession.end(on: statusItem)
+            }
+            return
+        }
         guard let button = statusItem.button else { return }
         (button.cell as? NSButtonCell)?.showsStateBy = .changeBackgroundCellMask
         button.state = visible ? .on : .off
@@ -588,6 +600,59 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
         )
         commandBar = model
         content.showCommandBar(model)
+    }
+
+    /// The same box for the quick bar: it asks all notes and saves to any of them.
+    func makeQuickBarModel(
+        readPage: @escaping (URL) async throws -> WebPage = WebPageReader.read,
+        close: @escaping () -> Void
+    ) -> CommandBarModel {
+        CommandBarModel(
+            notes: padMetadata.enumerated().map { index, pad in
+                CommandBarModel.Note(
+                    title: Self.title(of: pad),
+                    text: index == selectedIndex ? currentSourceText : texts[pad.id] ?? "",
+                    color: PanelContentView.padColor(for: pad),
+                    open: { [weak self] in
+                        close()
+                        self?.show()
+                        self?.openNote(at: index, selecting: $0)
+                    }
+                )
+            },
+            actions: [],
+            assistant: assistant,
+            focusTitle: "",
+            focusNote: AssistantNote(title: "", text: ""),
+            capture: CommandBarModel.Capture(
+                targets: padMetadata.map(Self.title),
+                target: selectedIndex,
+                save: { [weak self] in self?.append($0, toPadAt: $1) ?? false },
+                readPage: readPage
+            ),
+            render: { [weak self] in
+                self?.checkboxEditor.attributedPresentation(for: $0) ?? NSAttributedString(string: $0)
+            },
+            insert: { _ in },
+            close: close
+        )
+    }
+
+    /// Adds text on a new line at the end of a note, which may not be the open one.
+    func append(_ text: String, toPadAt index: Int) -> Bool {
+        guard textView.isEditable, !writingToolsInteractionIsActive, !textView.hasMarkedText(),
+              padMetadata.indices.contains(index) else { return false }
+        guard index != selectedIndex else {
+            applyToCurrentPad(text, replacing: false)
+            return true
+        }
+        let id = pads[index].id
+        let current = texts[id] ?? ""
+        let separator = current.isEmpty || current.hasSuffix("\n") ? "" : "\n"
+        journalChange(of: id, to: current + separator + text)
+        // Undo ranges stay valid, because the text before the end did not change.
+        commit(id)
+        return true
     }
 
     private func closeCommandBar() {
@@ -848,23 +913,24 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
 
     private func recordCurrentEditorChange() {
         let id = pads[selectedIndex].id
-        let text = currentSourceText
-        texts[id] = text
-        let revision = (revisions[id] ?? 0) + 1
-        revisions[id] = revision
-        saveStates[id] = .saving
+        journalChange(of: id, to: currentSourceText)
         content.updateSaveState(.saving)
-        let key = PersistenceRevision(padID: id, revision: revision)
-        let journalTask = Task { [store] in
-            guard !Task.isCancelled else { return false }
-            return await store.journal(id, text: text, revision: revision)
-        }
-        journalTasks[key] = journalTask
 
         pendingSave?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.commit(id) }
         pendingSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    private func journalChange(of id: PadID, to text: String) {
+        texts[id] = text
+        let revision = (revisions[id] ?? 0) + 1
+        revisions[id] = revision
+        saveStates[id] = .saving
+        journalTasks[PersistenceRevision(padID: id, revision: revision)] = Task { [store] in
+            guard !Task.isCancelled else { return false }
+            return await store.journal(id, text: text, revision: revision)
+        }
     }
 
     private func commit(_ id: PadID) {

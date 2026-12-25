@@ -107,6 +107,10 @@ Sources/BetterTot/PanelView.swift     Panel controls, layout, and status footer
 Sources/BetterTot/CommandBar.swift    SwiftUI command bar and shared key hints
 Sources/BetterTot/CommandBarModel.swift
                                       Search, actions, and Ask AI state
+Sources/BetterTot/QuickBar.swift      The ask box as its own window
+Sources/BetterTot/WebPage.swift       Finds typed links and reads web pages
+Sources/BetterTot/StatusItemSession.swift
+                                      Menu-bar highlight on macOS 27
 Sources/BetterTot/NoteAssistant.swift On-device model access and prompt
 Sources/BetterTot/EditorFonts.swift   Font choices for Settings
 Sources/BetterTot/PadCustomization.swift
@@ -202,7 +206,10 @@ Panel behavior:
   around text. The content view clips to the rounded outline; without that clip the
   glass and window shadows show as a square.
 - Toolbar buttons are round and have no border. They fill on hover.
-- The status item stays highlighted while the panel is open.
+- The status item stays highlighted while the panel is open. On macOS 27 this is an
+  `NSStatusItemExpandedInterfaceSession`: the system starts it on a click and
+  `StatusItemSession` ends it when the panel closes. AppKit has no public call to start
+  one from a shortcut (FB23688090), so AppKit's own method is used when it exists.
 - Clicking the status item is excluded from outside-click handling so one click
   closes an open, unpinned panel without dismissing and reopening it.
 - Clicking AppKit auxiliary panels such as spelling and correction suggestions
@@ -285,6 +292,19 @@ Panel behavior:
 - An answer changes nothing until the user chooses `Add to Note`, which appends it
   as one undoable edit. Escape, switching pads, and closing the panel cancel it.
 
+### Quick Bar
+
+- `Option-Shift-Space` (configurable) opens the ask box as its own window in the upper
+  middle of the screen with the mouse. The active app stays active.
+- Return asks all notes. `Command-Return` saves to the note shown in the bar, and Tab
+  chooses that note. Without the AI model, Return saves.
+- `WebPageReader` reads a typed link only on Return or `Command-Return`: HTTPS, no
+  cookies, 3 MB at most, 30,000 characters at most. A question is then answered from
+  that page alone, without the notes.
+- A saved link becomes a Markdown link with the page title and a short summary. When
+  the page cannot be read, the typed text is saved.
+- Unsaved text returns after a click in another window. Escape discards it.
+
 ### Pad Slots
 
 - There are exactly seven logical pads.
@@ -318,7 +338,7 @@ Panel behavior:
 
 Global shortcut:
 
-- Default: Option-Command-Space.
+- Defaults: Option-Command-Space for the panel, Option-Shift-Space for the quick bar.
 - Configurable in Settings.
 - Implemented through Carbon event hotkeys.
 - Persisted shortcuts are revalidated when loaded from `UserDefaults`.

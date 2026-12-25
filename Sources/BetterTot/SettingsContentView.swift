@@ -8,6 +8,13 @@ final class SettingsContentView: NSView {
     let smartQuotes = NSSwitch()
     let smartDashes = NSSwitch()
     let writingTools = NSSwitch()
+    let encryptNotes = NSSwitch()
+    let touchIDUnlock = NSSwitch()
+    let changePasswordButton = SettingsContentView.actionButton(
+        title: "Change Password…",
+        symbol: "key",
+        identifier: "change-password"
+    )
     let shortcutButton = NSButton(title: "", target: nil, action: nil)
     let fontFamilyButton = NSPopUpButton(frame: .zero, pullsDown: false)
     let fontSizeButton = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -165,6 +172,7 @@ final class SettingsContentView: NSView {
             .pads: buildPadsPage(),
             .editor: buildEditorPage(),
             .storage: buildStoragePage(),
+            .security: buildSecurityPage(),
             .updates: buildUpdatesPage(),
         ]
         for (page, view) in pages {
@@ -307,6 +315,50 @@ final class SettingsContentView: NSView {
             sections: [
                 section(title: "Scratchpads", rows: [
                     leadingBlock(padCustomizationView, fillWidth: true),
+                ]),
+            ]
+        )
+    }
+
+    /// Touch ID and the password only matter while encryption is on.
+    func setEncryption(isOn: Bool, touchID: Bool, touchIDAvailable: Bool, busy: Bool) {
+        encryptNotes.state = isOn ? .on : .off
+        encryptNotes.isEnabled = !busy
+        touchIDUnlock.state = touchID ? .on : .off
+        touchIDUnlock.isEnabled = isOn && !busy && (touchIDAvailable || touchID)
+        changePasswordButton.isEnabled = isOn && !busy
+    }
+
+    private func buildSecurityPage() -> NSView {
+        configureSwitch(encryptNotes, identifier: "encrypt-notes", label: "Encrypt notes")
+        configureSwitch(touchIDUnlock, identifier: "touch-id-unlock", label: "Unlock with Touch ID")
+        let warning = Self.detailLabel(
+            "Keep your password safe. It cannot be recovered. If you forget it, you can only "
+                + "reset BetterTot and start with empty notes."
+        )
+        warning.maximumNumberOfLines = 3
+        warning.lineBreakMode = .byWordWrapping
+        warning.preferredMaxLayoutWidth = 480
+        return page(
+            .security,
+            sections: [
+                section(title: "Encryption", rows: [
+                    settingRow(
+                        title: "Encrypt Notes",
+                        detail: "Lock notes and new backups with a password. AES-256.",
+                        control: encryptNotes
+                    ),
+                    settingRow(
+                        title: "Unlock with Touch ID",
+                        detail: "Notes lock when your Mac locks and when BetterTot quits.",
+                        control: touchIDUnlock
+                    ),
+                    settingRow(
+                        title: "Password",
+                        detail: "Older backups keep the password they were made with.",
+                        control: changePasswordButton
+                    ),
+                    leadingBlock(warning),
                 ]),
             ]
         )

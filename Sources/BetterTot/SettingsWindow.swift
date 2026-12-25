@@ -104,12 +104,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private var updateTask: Task<Void, Never>?
     private var padUpdateTask: Task<Void, Never>?
     private var backupTask: Task<Void, Never>?
+    private var encryptionTask: Task<Void, Never>?
     private var backupSummary: BackupRepositorySummary?
     private var availableReleaseURL: URL?
     private var isPresented = false
     private weak var padCustomizationManager: (any PadCustomizationManaging)?
     private weak var workspaceManager: (any SettingsWorkspaceManaging)?
     var onBackupRepositoryDidChange: (@MainActor () -> Void)?
+    var onEncryptionDidChange: (@MainActor (Bool) -> Void)?
 
     init(
         store: WorkspaceStore,
@@ -228,6 +230,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             button.target = self
             button.action = #selector(editorFontChanged)
         }
+        for (control, action) in [
+            (settingsView.encryptNotes, #selector(encryptNotesChanged)),
+            (settingsView.touchIDUnlock, #selector(touchIDUnlockChanged)),
+            (settingsView.changePasswordButton, #selector(changePasswordPressed)),
+        ] as [(NSControl, Selector)] {
+            control.target = self
+            control.action = action
+        }
         settingsView.checkUpdatesButton.target = self
         settingsView.checkUpdatesButton.action = #selector(checkForUpdatesPressed)
         settingsView.viewUpdateButton.target = self
@@ -296,8 +306,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
 
         Task { @MainActor [weak self] in
+            await self?.refreshEncryption()
             await self?.refreshBackupSummary()
         }
+    }
+
+    func refreshEncryption() async {
+        let vault = await store.vault
+        settingsView.setEncryption(
+            isOn: vault != nil,
+            touchID: vault?.touchID != nil,
+            touchIDAvailable: VaultFile.TouchIDKey.isAvailable,
+            busy: encryptionTask != nil
+        )
     }
 
     func refreshBackupSummary() async {
@@ -447,6 +468,86 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func restoreBackup() {
         workspaceManager?.restoreBackupFromSettings()
+    }
+
+    // MARK: - Encryption
+
+    @objc private func encryptNotesChanged() {
+        if settingsView.encryptNotes.state == .on {
+            changeEncryption(failure: "Could not finish encrypting your notes.") {
+                [store] in
+                let readable = await store.readableBackups().count
+                let backups = readable == 1 ? "1 readable backup" : "\(readable) readable backups"
+                guard let choice = PasswordPrompt.choose(
+                    title: "Encrypt Your Notes",
+                    message: "Your password cannot be recovered. Save it in a password manager.",
+                    button: "Encrypt",
+                    checkbox: readable == 0 ? nil : "Permanently delete \(backups)"
+                ) else { return nil }
+                return {
+                    try await store.turnOnEncryption(
+                        password: choice.password,
+                        touchID: VaultFile.TouchIDKey.isAvailable
+                    )
+                    if choice.isChecked { try await store.replaceReadableBackups() }
+                }
+            }
+        } else {
+            changeEncryption(failure: "Could not turn off encryption.") { [store] in
+                guard let password = PasswordPrompt.ask(
+                    title: "Turn Off Encryption?",
+                    message: "Your notes and new backups will be readable files again.",
+                    button: "Turn Off"
+                ) else { return nil }
+                return { try await store.turnOffEncryption(password: password) }
+            }
+        }
+    }
+
+    @objc private func touchIDUnlockChanged() {
+        let isOn = settingsView.touchIDUnlock.state == .on
+        changeEncryption(failure: "Could not change Touch ID.") { [store] in
+            { try await store.setTouchID(isOn) }
+        }
+    }
+
+    @objc private func changePasswordPressed() {
+        changeEncryption(failure: "Could not change your password.") { [store] in
+            guard let choice = PasswordPrompt.choose(
+                title: "Change Password",
+                message: "Older backups still need the password they were made with.",
+                button: "Change",
+                asksCurrent: true
+            ) else { return nil }
+            return { try await store.changePassword(from: choice.current, to: choice.password) }
+        }
+    }
+
+    /// `prepare` asks the person and returns the change to make, or nil after Cancel.
+    func changeEncryption(
+        failure: String,
+        prepare: @escaping @MainActor () async -> (@MainActor () async throws -> Void)?
+    ) {
+        guard encryptionTask == nil, let workspaceManager else { return }
+        encryptionTask = Task { @MainActor [weak self] in
+            if let change = await prepare() {
+                await self?.refreshEncryption()
+                do {
+                    try await workspaceManager.changeEncryption(change)
+                } catch {
+                    self?.showError(failure, error.localizedDescription)
+                }
+            }
+            guard let self else { return }
+            encryptionTask = nil
+            await refreshEncryption()
+            await onEncryptionDidChange?(store.vault != nil)
+            await refreshBackupSummary()
+        }
+    }
+
+    func waitForEncryptionChange() async {
+        await encryptionTask?.value
     }
 
     private func openICloudBackups() {

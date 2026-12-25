@@ -295,6 +295,7 @@ final class PanelContentView: NSView {
         NSLayoutConstraint.activate([
             header.heightAnchor.constraint(equalToConstant: 44),
             footer.heightAnchor.constraint(equalToConstant: 40),
+            footerLine.widthAnchor.constraint(equalTo: root.widthAnchor),
             leftSpacer.widthAnchor.constraint(equalTo: rightSpacer.widthAnchor),
         ])
 
@@ -477,6 +478,20 @@ final class PanelContentView: NSView {
         return material
     }
 
+    /// The panel's glass and readable fill around other content.
+    static func glass(around content: NSView) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = cornerRadius
+        container.layer?.cornerCurve = .continuous
+        container.layer?.masksToBounds = true
+        for layer in [makeSurface(), ReadableFillView(content: content)] {
+            layer.autoresizingMask = [.width, .height]
+            container.addSubview(layer)
+        }
+        return container
+    }
+
     private func updateTint() {
         readableFill.padColor = padButtons.first(where: \.isSelectedPad)?.dotColor
     }
@@ -510,6 +525,9 @@ final class PanelButton: NSButton {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// AppKit's padding would make the 28-point circle taller than it is wide.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     /// Uses `content` as the button's face.
     func embed(_ content: NSView) {

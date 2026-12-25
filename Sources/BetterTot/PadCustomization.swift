@@ -17,6 +17,8 @@ protocol PadCustomizationManaging: AnyObject {
 protocol SettingsWorkspaceManaging: PadCustomizationManaging {
     func createSettingsBackup() async -> Bool
     func restoreBackupFromSettings()
+    /// Saves every pad, then runs `change` while nobody can type.
+    func changeEncryption(_ change: @MainActor () async throws -> Void) async throws
 }
 
 extension PadColorIdentifier {

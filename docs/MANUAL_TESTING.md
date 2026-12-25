@@ -106,6 +106,14 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
       hours after success, and still permits Check for Updates manually.
 - [ ] Update checks never download or install software automatically.
 
+## Encryption
+
+- Turn on Encrypt Notes. Check that pad files are not readable in a text editor.
+- Lock the Mac, unlock it, then open BetterTot. Unlock with Touch ID.
+- Cancel Touch ID and unlock with the password. Try a wrong password first.
+- Turn encryption off. Check that every note is still there.
+- Choose Forgot password? and Reset. The old folder is in the Trash.
+
 ## Accessibility
 
 - [ ] VoiceOver announces pad changes as `Scratchpad N`, includes a custom name

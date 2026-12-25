@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct WorkspaceSnapshot {
@@ -18,9 +19,12 @@ actor WorkspaceStore {
     let backupRepositoryLocationResolver: (any ICloudBackupLocationResolving)?
     private var metadata: WorkspaceMetadata?
     private var journaledRevisions: [PadID: UInt64] = [:]
-    private var padsDir: URL { root.appendingPathComponent("Pads", isDirectory: true) }
-    private var journalDir: URL { root.appendingPathComponent("Journal", isDirectory: true) }
-    private var recoveredDir: URL { journalDir.appendingPathComponent("recovered", isDirectory: true) }
+    /// Both are set while encryption is on and the workspace is unlocked.
+    var vault: VaultFile?
+    var key: SymmetricKey?
+    var padsDir: URL { root.appendingPathComponent("Pads", isDirectory: true) }
+    var journalDir: URL { root.appendingPathComponent("Journal", isDirectory: true) }
+    var recoveredDir: URL { journalDir.appendingPathComponent("recovered", isDirectory: true) }
     private var metadataURL: URL { root.appendingPathComponent("workspace.json") }
 
     init(
@@ -45,6 +49,8 @@ actor WorkspaceStore {
     // MARK: - Load, repair, recover
 
     func load() throws -> WorkspaceSnapshot {
+        // An encrypted note must never load as an empty pad that the next edit replaces.
+        guard lockState() == .open else { throw VaultError.damaged }
         for dir in [root, padsDir, journalDir, recoveredDir] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -54,7 +60,8 @@ actor WorkspaceStore {
         var texts: [PadID: String] = [:]
         for pad in meta.pads {
             let url = padURL(pad.id)
-            if let text = try? String(contentsOf: url, encoding: .utf8) {
+            if let data = try? opened(Data(contentsOf: url)),
+               let text = String(data: data, encoding: .utf8) {
                 texts[pad.id] = text
             } else {
                 // Distinguish missing from unreadable: an existing file that
@@ -177,8 +184,8 @@ actor WorkspaceStore {
     func journal(_ id: PadID, text: String, revision: UInt64) -> Bool {
         guard revision > (journaledRevisions[id] ?? 0),
               revision > committedRevision(of: id) else { return true }
-        guard var line = try? Self.compactEncoder.encode(JournalEntry(
-            revision: revision, timestamp: Date(), text: text)) else { return false }
+        guard var line = try? sealedJournalLine(Self.compactEncoder.encode(JournalEntry(
+            revision: revision, timestamp: Date(), text: text))) else { return false }
         line.append(0x0A)
         let url = journalURL(id)
         if !FileManager.default.fileExists(atPath: url.path) {
@@ -205,7 +212,8 @@ actor WorkspaceStore {
         // tail torn mid-multi-byte-UTF-8 by SIGKILL must not poison the whole
         // file the way a strict whole-file String decode would.
         return data.split(separator: 0x0A)
-            .compactMap { try? Self.decoder.decode(JournalEntry.self, from: Data($0)) }
+            .compactMap { openedJournalLine(Data($0)) }
+            .compactMap { try? Self.decoder.decode(JournalEntry.self, from: $0) }
             .max { $0.revision < $1.revision }
     }
 
@@ -217,7 +225,8 @@ actor WorkspaceStore {
     private func preserveCurrentFile(for id: PadID, ifDiffersFrom incoming: String) {
         // Byte-level compare so undecodable (corrupt) files are preserved too.
         guard let current = try? Data(contentsOf: padURL(id)),
-              !current.isEmpty, current != Data(incoming.utf8) else { return }
+              !current.isEmpty,
+              (try? opened(current)) != Data(incoming.utf8) else { return }
         let stamp = UInt64(Date().timeIntervalSince1970)
         let target = recoveredDir.appendingPathComponent("\(id.rawValue.uuidString)-\(stamp).txt")
         try? FileManager.default.copyItem(at: padURL(id), to: target)
@@ -344,7 +353,7 @@ actor WorkspaceStore {
     @discardableResult
     private func writePadFile(_ id: PadID, text: String) -> Bool {
         do {
-            try text.write(to: padURL(id), atomically: true, encoding: .utf8)
+            try sealed(Data(text.utf8)).write(to: padURL(id), options: .atomic)
             return true
         } catch {
             // never log note contents, only the failure

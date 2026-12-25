@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 import UniformTypeIdentifiers
 
@@ -16,6 +17,8 @@ enum ImportResult: Equatable {
 
 enum RestoreBackupResult: Equatable {
     case noPadFiles
+    case needsPassword
+    case damaged
     case safetyBackupFailed
     case persistenceFailed
     case restored(skipped: [Int])
@@ -123,9 +126,24 @@ extension PanelController {
         guard panel.runModal() == .OK, let directory = panel.url else { return }
 
         Task { @MainActor in
-            switch await restoreWorkspace(from: directory) {
+            var result = await restoreWorkspace(from: directory)
+            var message = "This backup is encrypted. Enter the password you used when it was made."
+            while result == .needsPassword {
+                guard let password = PasswordPrompt.ask(
+                    title: "Unlock Backup",
+                    message: message,
+                    button: "Restore"
+                ) else { return }
+                result = await restoreWorkspace(from: directory, password: password)
+                message = "That password did not open this backup. Try again."
+            }
+            switch result {
+            case .needsPassword:
+                break
             case .noPadFiles:
                 presentError("That folder contains no “Pad N.txt” files.")
+            case .damaged:
+                presentError("This backup is damaged and cannot be opened. Nothing was changed.")
             case .safetyBackupFailed:
                 presentError("Safety backup failed — restore cancelled. Nothing was changed.")
             case .persistenceFailed:
@@ -191,7 +209,17 @@ extension PanelController {
         restoreBackup(nil)
     }
 
-    func restoreWorkspace(from directory: URL) async -> RestoreBackupResult {
+    func changeEncryption(_ change: @MainActor () async throws -> Void) async throws {
+        try await withEditingSuspended {
+            guard await commitAllPadsAndWait() else { throw CocoaError(.fileWriteUnknown) }
+            try await change()
+        }
+    }
+
+    func restoreWorkspace(
+        from directory: URL,
+        password: String? = nil
+    ) async -> RestoreBackupResult {
         let legacyPad = directory.appendingPathComponent(
             "Pad \(WorkspaceMetadata.compatibleBackupPadCount).txt"
         )
@@ -205,12 +233,22 @@ extension PanelController {
         guard padFiles.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
             return .noPadFiles
         }
+        let key: SymmetricKey?
+        do {
+            key = try await store.backupKey(for: directory, password: password)
+        } catch VaultError.wrongPassword {
+            return .needsPassword
+        } catch {
+            return .damaged
+        }
         return await withEditingSuspended {
             guard await createBackupIncludingCurrentPad() else { return .safetyBackupFailed }
             if hasLegacyPad, !(await retainLegacyPadForRestore()) {
                 return .persistenceFailed
             }
-            guard let skipped = await restore(from: padFiles) else { return .persistenceFailed }
+            guard let skipped = await restore(from: padFiles, key: key) else {
+                return .persistenceFailed
+            }
             return .restored(skipped: skipped)
         }
     }
@@ -220,7 +258,7 @@ extension PanelController {
         return await store.createBackup(.manual) != nil
     }
 
-    static func readTextFile(_ url: URL) -> String? {
+    static func readTextFile(_ url: URL, key: SymmetricKey? = nil) -> String? {
         let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
         guard descriptor >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -231,9 +269,14 @@ extension PanelController {
               info.st_mode & S_IFMT == S_IFREG,
               info.st_size >= 0,
               info.st_size <= maximumImportedTextBytes,
-              let data = try? handle.read(upToCount: maximumImportedTextBytes + 1),
+              // Reading an empty file returns nil, not an error.
+              var data = try? handle.read(upToCount: maximumImportedTextBytes + 1) ?? Data(),
               data.count <= maximumImportedTextBytes else {
             return nil
+        }
+        if SealedData.isSealed(data) {
+            guard let key, let opened = try? SealedData.open(data, with: key) else { return nil }
+            data = opened
         }
         if let text = String(data: data, encoding: .utf8) { return text }
         let hasUTF16ByteOrderMark = data.starts(with: [0xFF, 0xFE])

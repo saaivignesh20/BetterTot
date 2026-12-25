@@ -72,7 +72,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cd "$ROOT"
 BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
 swift build -c release --arch arm64 --arch x86_64
-cp "$BIN_DIR/BetterTot" "$APP/Contents/MacOS/BetterTot"
+# SwiftPM records the oldest supported macOS as the SDK. macOS then treats the app as
+# an old one and draws its controls in the older style, so record the real SDK.
+vtool -set-build-version macos 13.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace \
+    -output "$APP/Contents/MacOS/BetterTot" "$BIN_DIR/BetterTot"
+chmod 755 "$APP/Contents/MacOS/BetterTot"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/"
 cp "$ROOT/Assets/MenuBarIcon.png" "$APP/Contents/Resources/"
 "$ROOT/scripts/generate-app-icon.sh" \

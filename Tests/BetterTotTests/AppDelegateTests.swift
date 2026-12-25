@@ -10,6 +10,7 @@ final class AppDelegateTests: XCTestCase {
     private var originalMainMenu: NSMenu?
     private var delegate: AppDelegate?
     private let quickBarShortcut = ShortcutServiceSpy()
+    private let keychain = FakeKeychain()
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
@@ -378,7 +379,7 @@ final class AppDelegateTests: XCTestCase {
         delegate.settingsController?.onEncryptionDidChange?(true)
         XCTAssertTrue(try XCTUnwrap(delegate.statusMenu).items.contains { $0.title == "Lock Notes" })
         delegate.panelController?.applyToCurrentPad("typed just before the lock", replacing: true)
-        await delegate.lockAndWait()
+        await delegate.lockForScreen()
 
         XCTAssertNil(delegate.panelController)
         XCTAssertNil(delegate.store)
@@ -388,6 +389,35 @@ final class AppDelegateTests: XCTestCase {
         await unlockPanel.unlock { try await $0.unlock(password: "correct horse") }
         XCTAssertNil(delegate.unlockPanel)
         XCTAssertEqual(delegate.panelController?.currentSourceText, "typed just before the lock")
+    }
+
+    func testKeychainNotesOpenAtLaunchAndLockOnlyWhenThePersonAsks() async throws {
+        let original = PasswordPrompt.run
+        defer { PasswordPrompt.run = original }
+        let store = WorkspaceStore(root: root, keychain: keychain.access)
+        _ = try await store.load()
+        try await store.turnOnEncryption(
+            password: "correct horse", touchID: false, keychain: true, rounds: 1_000
+        )
+
+        delegate = makeDelegate()
+        let delegate = try XCTUnwrap(delegate)
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        await delegate.launchTask?.value
+        XCTAssertNil(delegate.unlockPanel)
+        XCTAssertNotNil(delegate.panelController)
+
+        await delegate.lockForScreen()
+        XCTAssertNotNil(delegate.panelController, "the Mac's own lock protects the notes")
+        PasswordPrompt.run = { _ in false }
+        await delegate.askAndLock()
+        XCTAssertNotNil(delegate.panelController, "Cancel keeps the notes open")
+        XCTAssertEqual(keychain.count, 1)
+        PasswordPrompt.run = { _ in true }
+        await delegate.askAndLock()
+        XCTAssertNil(delegate.panelController)
+        XCTAssertNotNil(delegate.unlockPanel)
+        XCTAssertEqual(keychain.count, 0, "a restart must not open locked notes")
     }
 
     func testLaunchFailureTerminatesThroughInjectedBoundaryWithoutSettingUpUI() async {
@@ -432,7 +462,7 @@ final class AppDelegateTests: XCTestCase {
     ) -> AppDelegate {
         AppDelegate(dependencies: .init(
             defaults: defaults,
-            makeStore: { WorkspaceStore(root: self.root) },
+            makeStore: { WorkspaceStore(root: self.root, keychain: self.keychain.access) },
             loadStore: loadStore,
             makeShortcutService: { callback in
                 shortcutService.onPress = callback

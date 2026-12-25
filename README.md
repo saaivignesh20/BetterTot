@@ -89,8 +89,8 @@ bundle and do not want to update the installed application.
 - Optional Apple Writing Tools and Siri support on compatible Macs running macOS 15.1 or later
 - Crash recovery through an append-only journal
 - Atomic local saves with rolling iCloud Drive backups
-- Optional AES-256 encryption for notes and new backups, with a password and
-  Touch ID; a lost password cannot be recovered
+- Optional AES-256 encryption for notes and new backups, with a password, Touch ID
+  and, in signed builds, iCloud Keychain; a lost password cannot be recovered
 - Fixed, app-owned backup location that survives updates and reinstalls
 - Plain-text import and export
 - Native settings for behavior, pads, editing, storage, and updates

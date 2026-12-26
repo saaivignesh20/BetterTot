@@ -43,7 +43,7 @@ extension WorkspaceStore {
     private func finishUnlock(_ file: VaultFile, key: SymmetricKey) {
         vault = file
         self.key = key
-        // Locking took the key out of iCloud Keychain.
+        // Ends a lock on this Mac.
         if let id = file.keychainID { try? keychain.save(key, id) }
         do {
             // The app may have closed while encryption was being switched on or off.
@@ -113,13 +113,13 @@ extension WorkspaceStore {
     }
 
     /// Call when the person locks the notes. Otherwise a restart would open them again.
-    /// The next unlock puts the key back.
-    func removeKeyFromKeychain() {
-        if let id = vault?.keychainID { keychain.remove(id) }
+    func lockKeychain() {
+        if let id = vault?.keychainID { keychain.lock(id) }
     }
 
     /// For a forgotten password. The locked notes go to the Trash, where the password
-    /// still opens them if the person remembers it. iCloud backups stay.
+    /// still opens them if the person remembers it. iCloud backups stay, and so does
+    /// their key in iCloud Keychain, but not for use on this Mac.
     func reset(
         trash: (URL) throws -> Void = {
             try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
@@ -127,7 +127,7 @@ extension WorkspaceStore {
     ) throws {
         let file = try? Self.readVault(at: vaultURL)
         try trash(root)
-        if let id = file?.keychainID { keychain.remove(id) }
+        if let id = file?.keychainID { keychain.lock(id) }
         vault = nil
         key = nil
     }
@@ -231,7 +231,7 @@ extension WorkspaceStore {
         }
         try rewriteJournals { $0 }
         try FileManager.default.removeItem(at: vaultURL)
-        removeKeyFromKeychain()
+        if let id = vault?.keychainID { keychain.remove(id) }
         vault = nil
         key = nil
     }
@@ -260,7 +260,7 @@ extension WorkspaceStore {
         return file
     }
 
-    private func files(in directory: URL) -> [URL] {
+    func files(in directory: URL) -> [URL] {
         let contents = (try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.isRegularFileKey],

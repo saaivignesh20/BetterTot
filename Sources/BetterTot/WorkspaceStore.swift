@@ -20,13 +20,15 @@ actor WorkspaceStore {
     let keychain: NotesKeychain
     private var metadata: WorkspaceMetadata?
     private var journaledRevisions: [PadID: UInt64] = [:]
+    /// Waits to back up edits made after the newest hourly backup.
+    var pendingBackup: Task<Void, Never>?
     /// Both are set while encryption is on and the workspace is unlocked.
     var vault: VaultFile?
     var key: SymmetricKey?
     var padsDir: URL { root.appendingPathComponent("Pads", isDirectory: true) }
     var journalDir: URL { root.appendingPathComponent("Journal", isDirectory: true) }
     var recoveredDir: URL { journalDir.appendingPathComponent("recovered", isDirectory: true) }
-    private var metadataURL: URL { root.appendingPathComponent("workspace.json") }
+    var metadataURL: URL { root.appendingPathComponent("workspace.json") }
 
     init(
         root: URL,
@@ -312,6 +314,7 @@ actor WorkspaceStore {
         guard metadata != nil else { return }
         metadata!.lastCleanShutdown = true
         saveMetadata()
+        if pendingBackup != nil { finishPendingBackup() }
     }
 
     func currentMetadata() -> WorkspaceMetadata? {
@@ -397,7 +400,7 @@ actor WorkspaceStore {
         return encoder
     }()
 
-    private static let decoder: JSONDecoder = {
+    static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder

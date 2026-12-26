@@ -130,7 +130,9 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 - With a signed build, turn on Unlock with iCloud Keychain. Quit and reopen BetterTot,
   then lock and unlock the Mac. The notes open without a question both times.
 - Choose Lock Notes, then quit and reopen BetterTot. It asks for the password.
-- On a second Mac with the same Apple account, restore the backup. It asks for no password.
+- On a second Mac with the same Apple account, wait for iCloud Drive and open BetterTot
+  for the first time. Choose Restore. The notes open without a password, also when the
+  first Mac's notes are locked with Lock Notes.
 - Turn encryption off. Check that every note is still there.
 - Choose Forgot password? and Reset. The old folder is in the Trash.
 

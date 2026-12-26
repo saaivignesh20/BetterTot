@@ -202,12 +202,15 @@ final class EncryptionTests: XCTestCase {
         let snapshot = try await reopened.load()
         XCTAssertEqual(snapshot.texts[pad], secret)
 
-        await reopened.removeKeyFromKeychain()
+        await reopened.lockKeychain()
         let locked = WorkspaceStore(root: root, keychain: keychain.access)
         let openedAfterLock = await locked.unlockWithKeychain()
         XCTAssertFalse(openedAfterLock)
+        XCTAssertEqual(keychain.count, 1, "the key stays for the person's other Macs")
         try await locked.unlock(password: "new password")
-        XCTAssertEqual(keychain.count, 1, "unlocking puts the key back")
+        let openedAfterUnlock = await WorkspaceStore(root: root, keychain: keychain.access)
+            .unlockWithKeychain()
+        XCTAssertTrue(openedAfterUnlock, "the password ends the lock")
 
         try await locked.setKeychain(false)
         XCTAssertEqual(keychain.count, 0)
@@ -237,7 +240,7 @@ final class EncryptionTests: XCTestCase {
         XCTAssertEqual(snapshot.texts[pad], secret)
     }
 
-    func testTurningOffAndResetLeaveNoKeyInTheKeychain() async throws {
+    func testTurningOffDeletesTheKeyAndResetKeepsItForOtherMacs() async throws {
         let keychain = FakeKeychain()
         let (store, _) = try await encryptedStore(keychain)
         try await store.turnOffEncryption(password: password)
@@ -251,8 +254,19 @@ final class EncryptionTests: XCTestCase {
         try await store.turnOnEncryption(
             password: password, touchID: false, keychain: true, rounds: rounds
         )
+        let backup = try await XCTUnwrapAsync(await store.createBackup(.manual))
+        let kept = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bettertot-kept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: kept) }
+        try FileManager.default.copyItem(at: backup, to: kept)
         try await store.reset { try FileManager.default.removeItem(at: $0) }
-        XCTAssertEqual(keychain.count, 0)
+
+        await assertThrows(VaultError.wrongPassword) {
+            _ = try await store.backupKey(for: kept, password: nil)
+        }
+        let other = WorkspaceStore(root: root, keychain: keychain.access(on: "new Mac"))
+        let key = try await other.backupKey(for: kept, password: nil)
+        XCTAssertNotNil(key)
     }
 
     func testBackupOpensOnAnotherMacWithTheSameKeychain() async throws {
@@ -262,17 +276,57 @@ final class EncryptionTests: XCTestCase {
         let backup = try await XCTUnwrapAsync(await store.createBackup(.manual))
 
         let other = WorkspaceStore(
-            root: root.appendingPathComponent("other-mac"), keychain: keychain.access
+            root: root.appendingPathComponent("other-mac"),
+            keychain: keychain.access(on: "new Mac")
         )
         let snapshot = try await other.load()
         let controller = PanelController(statusItem: statusItem, store: other, snapshot: snapshot)
-        await store.removeKeyFromKeychain()
-        var result = await controller.restoreWorkspace(from: backup)
-        XCTAssertEqual(result, .needsPassword, "locked notes stay locked on every Mac")
-        try await WorkspaceStore(root: root, keychain: keychain.access).unlock(password: password)
-        result = await controller.restoreWorkspace(from: backup)
-        XCTAssertEqual(result, .restored(skipped: []))
+        await store.lockKeychain()
+        let result = await controller.restoreWorkspace(from: backup)
+        XCTAssertEqual(result, .restored(skipped: []), "Lock Notes locks only its own Mac")
         XCTAssertEqual(controller.currentSourceText, secret)
+    }
+
+    func testOnlyAnUnusedWorkspaceTakesABackup() async throws {
+        let (store, pad) = try await encryptedStore()
+        _ = try await XCTUnwrapAsync(await store.createBackup(.manual))
+        let location = BackupRepositoryLocation.available(await store.backupsDirectory)
+        let newRoot = root.appendingPathComponent("new-mac")
+        let new = WorkspaceStore(root: newRoot, backupRepositoryLocation: location)
+
+        // iCloud Drive may bring the backup only after the first launch.
+        _ = try await new.load()
+        let backup = try await XCTUnwrapAsync(await new.backupForUnusedWorkspace())
+        try FileManager.default.removeItem(
+            at: backup.directory.appendingPathComponent("Pad 2.txt")
+        )
+        do {
+            try await new.adoptBackup(backup.directory)
+            XCTFail("an incomplete backup must not be used")
+        } catch {}
+        let stillUnused = await new.backupForUnusedWorkspace()
+        XCTAssertNotNil(stillUnused, "a failed restore changes nothing")
+
+        _ = try await XCTUnwrapAsync(await store.createBackup(.daily))
+        let complete = try FileManager.default.contentsOfDirectory(
+            at: location.directory.appendingPathComponent("daily"), includingPropertiesForKeys: nil
+        )
+        try await new.adoptBackup(XCTUnwrap(complete.first))
+        let lock = await new.lockState()
+        XCTAssertEqual(lock, .locked(touchID: false))
+        try await new.unlock(password: password)
+        let snapshot = try await new.load()
+        XCTAssertEqual(snapshot.texts[pad], secret)
+
+        let offered = await new.backupForUnusedWorkspace()
+        XCTAssertNil(offered)
+        let used = WorkspaceStore(
+            root: root.appendingPathComponent("used"), backupRepositoryLocation: location
+        )
+        let usedPad = try await used.load().metadata.pads[0].id
+        await used.journal(usedPad, text: "mine", revision: 1)
+        let offeredToUsed = await used.backupForUnusedWorkspace()
+        XCTAssertNil(offeredToUsed, "one typed word is enough to keep these notes")
     }
 
     /// Test builds are not signed for the keychain, like a copy built from source.
@@ -380,17 +434,28 @@ final class EncryptionTests: XCTestCase {
 final class FakeKeychain: @unchecked Sendable {
     private let lock = NSLock()
     private var keys: [String: SymmetricKey] = [:]
+    private var locks: Set<String> = []
     var isBroken = false
     var count: Int { lock.withLock { keys.count } }
 
-    var access: NotesKeychain {
+    var access: NotesKeychain { access(on: "first Mac") }
+
+    func access(on mac: String) -> NotesKeychain {
         NotesKeychain(
             isAvailable: { !self.isBroken },
-            read: { id in self.isBroken ? nil : self.lock.withLock { self.keys[id] } },
+            read: { id in
+                self.lock.withLock {
+                    self.isBroken || self.locks.contains(mac + id) ? nil : self.keys[id]
+                }
+            },
             save: { key, id in
                 if self.isBroken { throw VaultError.keychainUnavailable }
-                self.lock.withLock { self.keys[id] = key }
+                self.lock.withLock {
+                    self.keys[id] = key
+                    self.locks.remove(mac + id)
+                }
             },
+            lock: { id in self.lock.withLock { _ = self.locks.insert(mac + id) } },
             remove: { id in self.lock.withLock { self.keys[id] = nil } }
         )
     }

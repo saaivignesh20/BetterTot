@@ -18,8 +18,13 @@ enum PasswordPrompt {
         return run(alert) ? field.stringValue : nil
     }
 
-    static func confirm(title: String, message: String, button: String) -> Bool {
-        run(makeAlert(title: title, message: message, button: button))
+    static func confirm(
+        title: String,
+        message: String,
+        button: String,
+        cancel: String = "Cancel"
+    ) -> Bool {
+        run(makeAlert(title: title, message: message, button: button, cancel: cancel))
     }
 
     struct NewPassword {
@@ -82,12 +87,17 @@ enum PasswordPrompt {
         return password == repeated ? nil : "The two passwords are different."
     }
 
-    private static func makeAlert(title: String, message: String, button: String) -> NSAlert {
+    private static func makeAlert(
+        title: String,
+        message: String,
+        button: String,
+        cancel: String = "Cancel"
+    ) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: button)
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: cancel)
         return alert
     }
 }

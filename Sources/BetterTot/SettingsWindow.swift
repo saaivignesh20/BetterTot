@@ -10,6 +10,7 @@ enum SettingsKeys {
     static let fontSize = "editorFontSize"
     static let globalShortcut = "globalShortcut"
     static let quickBarShortcut = "quickBarShortcut"
+    static let restoreOfferAnswered = "restoreOfferAnswered"
     // Read-only compatibility key used to migrate the pre-0.3 mirror once.
     static let legacyBackupDirectoryKey = "backupMirrorDirectory"
 

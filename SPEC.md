@@ -585,9 +585,11 @@ the controller's perspective.
   that stops working when the Mac's fingerprints change.
 - With Unlock with iCloud Keychain on, the key is also a synchronizable keychain item.
   `vault.json` holds only its random name, `keychainID`. The app then opens the notes at
-  launch and keeps them open when the screen locks. Lock Notes removes the item, so a
-  restart does not open them, and the next unlock puts it back. Turning the setting or
-  encryption off, or a reset, removes it.
+  launch and keeps them open when the screen locks. Lock Notes adds a second keychain
+  item that stays on this Mac. While it exists, this Mac does not use the key, also
+  after a restart. The next unlock deletes it. The synced key stays, so another Mac can
+  open the backups if this one is lost. Reset does the same. Turning the setting or
+  encryption off deletes the synced key.
 - Only a build with a Developer ID signature and a provisioning profile can use iCloud
   Keychain. In any other build, or when the item is missing, the password opens the notes.
 - `vault.json` is written before any note changes, and `isTurningOff` before any
@@ -640,7 +642,11 @@ Backup rules:
   and export compatibility.
 - Auto-backups are write-driven rather than timer-driven.
 - Hourly and daily backups are created when the newest backup in that tier is
-  older than one hour or one day respectively.
+  older than one hour or one day respectively. Edits that come sooner are backed up
+  when the hour is over, or when BetterTot quits or locks.
+- At launch, a workspace nobody has written in offers to restore the newest backup. It
+  becomes a copy of that backup, with pad names and colors, and an encrypted backup
+  stays encrypted. The offer stops after Restore, Not Now or a reset.
 - Snapshots are assembled in a hidden temporary sibling and moved into view
   only after every pad and metadata file is written.
 - BetterTot never creates the `Mobile Documents` or `com~apple~CloudDocs`

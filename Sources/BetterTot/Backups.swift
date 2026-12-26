@@ -79,11 +79,94 @@ extension WorkspaceStore {
         return dir
     }
 
-    // Driven by write activity instead of a timer: an idle app has nothing
-    // new to back up. Called after each successful commit.
+    // Driven by write activity: an idle app has nothing new to back up. Called after
+    // each successful commit. An edit that comes too early for the next hourly backup
+    // waits for it, so the last edits before a pause are backed up too.
     func autoBackupIfDue(now: Date = Date()) {
-        if age(ofNewest: .hourly, at: now) > 3600 { createBackup(.hourly) }
+        let hourlyAge = age(ofNewest: .hourly, at: now)
+        if hourlyAge > 3600 {
+            finishPendingBackup()
+        } else if pendingBackup == nil {
+            let wait = min(3600 - hourlyAge, 3600)
+            pendingBackup = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                await self?.finishPendingBackup()
+            }
+        }
         if age(ofNewest: .daily, at: now) > 86400 { createBackup(.daily) }
+    }
+
+    func finishPendingBackup() {
+        pendingBackup?.cancel()
+        pendingBackup = nil
+        createBackup(.hourly)
+    }
+
+    // MARK: - A new Mac
+
+    /// The newest backup, if nothing was ever written on this Mac. Call before `load()`.
+    func backupForUnusedWorkspace() -> (directory: URL, date: Date)? {
+        guard isUnused, prepareBackupRepository() == .ready else { return nil }
+        return BackupKind.allCases.flatMap { backupDirs($0) }
+            .filter {
+                FileManager.default.fileExists(
+                    atPath: $0.appendingPathComponent("workspace.json").path
+                )
+            }
+            .max { $0.lastPathComponent < $1.lastPathComponent }
+            .flatMap { directory in
+                timestampDate(of: directory.lastPathComponent).map { (directory, $0) }
+            }
+    }
+
+    private var isUnused: Bool {
+        let files = FileManager.default
+        guard !files.fileExists(atPath: vaultURL.path),
+              !files.fileExists(atPath: root.appendingPathComponent("pad.txt").path),
+              self.files(in: journalDir).isEmpty, self.files(in: recoveredDir).isEmpty,
+              self.files(in: padsDir).allSatisfy({ (try? Data(contentsOf: $0))?.isEmpty == true })
+        else { return false }
+        guard files.fileExists(atPath: metadataURL.path) else { return true }
+        guard let data = try? Data(contentsOf: metadataURL),
+              let metadata = try? Self.decoder.decode(WorkspaceMetadata.self, from: data)
+        else { return false }
+        return metadata.pads.allSatisfy { $0.contentRevision == 0 && $0.name == nil }
+    }
+
+    /// Makes an unused workspace a copy of the backup, with pad names and colors. An
+    /// encrypted backup stays encrypted and locked. Call before `load()`.
+    func adoptBackup(_ backup: URL) throws {
+        guard isUnused else { throw CocoaError(.fileWriteFileExists) }
+        let files = FileManager.default
+        let staging = root.appendingPathComponent(".restore-\(UUID().uuidString)", isDirectory: true)
+        let stagedPads = staging.appendingPathComponent("Pads", isDirectory: true)
+        try files.createDirectory(at: stagedPads, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: staging) }
+
+        // Read everything first. iCloud Drive may still have to download it.
+        let metadataData = try Data(contentsOf: backup.appendingPathComponent("workspace.json"))
+        let metadata = try Self.decoder.decode(WorkspaceMetadata.self, from: metadataData)
+        guard metadata.schemaVersion == WorkspaceMetadata.currentSchemaVersion else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        var isEncrypted = false
+        for pad in metadata.pads {
+            let data = try Data(
+                contentsOf: backup.appendingPathComponent("Pad \(pad.position + 1).txt")
+            )
+            isEncrypted = isEncrypted || SealedData.isSealed(data)
+            try data.write(to: stagedPads.appendingPathComponent(padURL(pad.id).lastPathComponent))
+        }
+        let vault = isEncrypted
+            ? try Self.readVault(at: backup.appendingPathComponent(VaultFile.fileName)) : nil
+
+        for unused in [metadataURL, padsDir] where files.fileExists(atPath: unused.path) {
+            try files.removeItem(at: unused)
+        }
+        if let vault { try JSONEncoder().encode(vault).write(to: vaultURL, options: .atomic) }
+        try files.moveItem(at: stagedPads, to: padsDir)
+        try metadataData.write(to: metadataURL, options: .atomic)
     }
 
     func backupCounts() -> [BackupKind: Int] {

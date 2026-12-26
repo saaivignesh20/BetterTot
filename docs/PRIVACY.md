@@ -114,8 +114,9 @@ your notes. You can only reset BetterTot and start with empty notes.
 With **Unlock with iCloud Keychain** on, BetterTot also saves the key to your notes in
 iCloud Keychain. Apple encrypts it end to end and syncs it to the Macs you are signed in
 to. Your notes then open by themselves, so anyone who uses your Mac while it is
-unlocked can read them. Choose Lock Notes to take the key out of iCloud Keychain until
-you unlock them again.
+unlocked can read them. Choose Lock Notes to lock them on this Mac until you enter your
+password or use Touch ID. The key stays in iCloud Keychain, so a new Mac with your Apple
+account can open your backups if you lose this one.
 
 These stay readable: pad names, colors and cursor positions in
 `workspace.json`, files you export, and backups made before you turned

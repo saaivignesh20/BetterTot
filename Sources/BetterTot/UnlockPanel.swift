@@ -202,7 +202,7 @@ final class UnlockPanelController: NSObject, NSTextFieldDelegate {
         alert.messageText = "Reset BetterTot?"
         alert.informativeText = "Your password cannot be recovered. A reset starts you with empty "
             + "notes and no password.\n\nYour locked notes move to the Trash. Encrypted backups stay "
-            + "in iCloud Drive. Both open only with the old password."
+            + "in iCloud Drive. On this Mac, both open only with the old password."
         alert.addButton(withTitle: "Cancel")
         let reset = alert.addButton(withTitle: "Reset")
         reset.hasDestructiveAction = true

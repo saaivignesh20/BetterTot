@@ -417,7 +417,77 @@ final class AppDelegateTests: XCTestCase {
         await delegate.askAndLock()
         XCTAssertNil(delegate.panelController)
         XCTAssertNotNil(delegate.unlockPanel)
-        XCTAssertEqual(keychain.count, 0, "a restart must not open locked notes")
+        XCTAssertEqual(keychain.count, 1, "the key stays for the person's other Macs")
+        let restarted = WorkspaceStore(root: root, keychain: keychain.access)
+        let opened = await restarted.unlockWithKeychain()
+        XCTAssertFalse(opened, "a restart must not open locked notes")
+    }
+
+    /// The first Mac is gone, and its notes were locked. Only iCloud is left.
+    func testNewMacRestoresLockedNotesFromICloud() async throws {
+        let original = PasswordPrompt.run
+        defer { PasswordPrompt.run = original }
+        let backups = root.appendingPathComponent("iCloud Backups", isDirectory: true)
+        let lost = WorkspaceStore(
+            root: root.appendingPathComponent("lost"),
+            backupRepositoryLocation: .available(backups),
+            keychain: keychain.access
+        )
+        let pad = try await lost.load().metadata.pads[0].id
+        _ = try await lost.updatePadAppearance(pad, name: "Plans", colorIdentifier: nil)
+        try await lost.turnOnEncryption(
+            password: "correct horse", touchID: false, keychain: true, rounds: 1_000
+        )
+        await lost.commit(pad, text: "first", revision: 1)
+        await lost.commit(pad, text: "typed just before the loss", revision: 2)
+        await lost.markCleanShutdown()
+        await lost.lockKeychain()
+        try FileManager.default.removeItem(at: root.appendingPathComponent("lost"))
+
+        func launch(_ mac: String, keychain: NotesKeychain) async throws -> AppDelegate {
+            let delegate = makeDelegate(makeStore: {
+                WorkspaceStore(
+                    root: self.root.appendingPathComponent(mac),
+                    backupRepositoryLocation: .available(backups),
+                    keychain: keychain
+                )
+            })
+            delegate.applicationDidFinishLaunching(
+                Notification(name: NSApplication.didFinishLaunchingNotification)
+            )
+            await delegate.launchTask?.value
+            return delegate
+        }
+        var questions: [String] = []
+        PasswordPrompt.run = { questions.append($0.messageText); return true }
+
+        let restored = try await launch("new", keychain: keychain.access(on: "new"))
+        XCTAssertEqual(questions, ["Restore Your Notes?"], "nothing asks for a password")
+        XCTAssertEqual(restored.panelController?.currentSourceText, "typed just before the loss")
+        let metadata = await restored.store?.currentMetadata()
+        XCTAssertEqual(metadata?.pads.first?.name, "Plans")
+        let file = root.appendingPathComponent("new/Pads/\(pad.rawValue.uuidString).txt")
+        XCTAssertTrue(SealedData.isSealed(try Data(contentsOf: file)), "notes stay encrypted")
+        if let item = restored.statusItem { NSStatusBar.system.removeStatusItem(item) }
+
+        // Without the key from iCloud Keychain, the password opens them.
+        defaults.removeObject(forKey: SettingsKeys.restoreOfferAnswered)
+        let withoutKey = try await launch("no key", keychain: FakeKeychain().access)
+        XCTAssertNil(withoutKey.panelController)
+        await withoutKey.unlockPanel?.unlock { try await $0.unlock(password: "correct horse") }
+        XCTAssertEqual(withoutKey.panelController?.currentSourceText, "typed just before the loss")
+        if let item = withoutKey.statusItem { NSStatusBar.system.removeStatusItem(item) }
+
+        // Not Now starts empty and does not ask again.
+        defaults.removeObject(forKey: SettingsKeys.restoreOfferAnswered)
+        questions = []
+        PasswordPrompt.run = { questions.append($0.messageText); return false }
+        for _ in 1...2 {
+            let empty = try await launch("declined", keychain: keychain.access(on: "declined"))
+            XCTAssertEqual(empty.panelController?.currentSourceText, "")
+            if let item = empty.statusItem { NSStatusBar.system.removeStatusItem(item) }
+        }
+        XCTAssertEqual(questions, ["Restore Your Notes?"])
     }
 
     func testLaunchFailureTerminatesThroughInjectedBoundaryWithoutSettingUpUI() async {
@@ -437,6 +507,7 @@ final class AppDelegateTests: XCTestCase {
 
     private func makeDelegate(
         shortcutService: ShortcutServiceSpy = ShortcutServiceSpy(),
+        makeStore: (@MainActor () -> WorkspaceStore)? = nil,
         loadStore: @escaping @MainActor (WorkspaceStore) async throws -> WorkspaceSnapshot = {
             try $0.load()
         },
@@ -462,7 +533,8 @@ final class AppDelegateTests: XCTestCase {
     ) -> AppDelegate {
         AppDelegate(dependencies: .init(
             defaults: defaults,
-            makeStore: { WorkspaceStore(root: self.root, keychain: self.keychain.access) },
+            makeStore: makeStore
+                ?? { WorkspaceStore(root: self.root, keychain: self.keychain.access) },
             loadStore: loadStore,
             makeShortcutService: { callback in
                 shortcutService.onPress = callback

@@ -179,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Shows the notes, or the unlock panel when they are encrypted and locked.
     private func open(_ store: WorkspaceStore) async {
+        await offerRestore(to: store)
         let lock = await store.lockState()
         var isOpen = lock == .open
         if case .locked = lock { isOpen = await store.unlockWithKeychain() }
@@ -196,6 +197,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   diagnostic.domain, diagnostic.code)
             dependencies.terminateApplication()
         }
+    }
+
+    /// On a new Mac, brings the notes back from iCloud Drive.
+    private func offerRestore(to store: WorkspaceStore) async {
+        let defaults = dependencies.defaults
+        guard !defaults.bool(forKey: SettingsKeys.restoreOfferAnswered),
+              let backup = await store.backupForUnusedWorkspace() else { return }
+        let date = backup.date.formatted(date: .long, time: .shortened)
+        if PasswordPrompt.confirm(
+            title: "Restore Your Notes?",
+            message: "BetterTot found a backup from \(date).",
+            button: "Restore",
+            cancel: "Not Now"
+        ) {
+            do {
+                try await store.adoptBackup(backup.directory)
+            } catch {
+                // The backup is unchanged, so the next launch offers it again.
+                _ = PasswordPrompt.run(NSAlert(error: error))
+                return
+            }
+        }
+        defaults.set(true, forKey: SettingsKeys.restoreOfferAnswered)
     }
 
     private func showLocked(_ store: WorkspaceStore, lock: WorkspaceLock) {
@@ -225,6 +249,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onReset: { [weak self] in
                 guard let self else { return }
                 unlockPanel = nil
+                // The person chose empty notes.
+                dependencies.defaults.set(true, forKey: SettingsKeys.restoreOfferAnswered)
                 await open(dependencies.makeStore())
                 panelController?.show()
             }
@@ -244,8 +270,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if await store?.vault?.keychainID != nil {
             guard PasswordPrompt.confirm(
                 title: "Lock Notes?",
-                message: "You will need your BetterTot password or Touch ID to open them again. "
-                    + "A forgotten password cannot be recovered.",
+                message: "You will need your BetterTot password or Touch ID to open them again on "
+                    + "this Mac. A forgotten password cannot be recovered.",
                 button: "Lock"
             ) else { return }
         }
@@ -271,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard await dependencies.flushPanel(panelController) != .failed,
               self.panelController === panelController else { return }
         await dependencies.markCleanShutdown(store)
-        await store.removeKeyFromKeychain()
+        await store.lockKeychain()
         settingsController?.close()
         settingsController = nil
         quickBar = nil

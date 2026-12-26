@@ -506,6 +506,27 @@ final class BackupTests: XCTestCase {
         XCTAssertTrue(daily.last?.hasPrefix("2025") == false, "a fresh daily backup was created")
     }
 
+    func testEditsAfterTheHourlyBackupAreBackedUpWithoutAnotherEdit() async throws {
+        let store = makeStore()
+        let id = try await store.load().metadata.pads[0].id
+        await store.commit(id, text: "one", revision: 1)
+        // An edit 3,598 seconds after the backup waits the rest of the hour.
+        await store.autoBackupIfDue(now: Date().addingTimeInterval(3_598))
+        for _ in 0..<50 where await store.backupCounts()[.hourly] == 1 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        var hourly = await store.backupCounts()[.hourly]
+        XCTAssertEqual(hourly, 2)
+
+        await store.commit(id, text: "two", revision: 2)
+        await store.markCleanShutdown()
+        hourly = await store.backupCounts()[.hourly]
+        XCTAssertEqual(hourly, 3, "quitting does not wait")
+        await store.markCleanShutdown()
+        hourly = await store.backupCounts()[.hourly]
+        XCTAssertEqual(hourly, 3, "nothing new to back up")
+    }
+
     func testCommitTriggersHourlyBackupOnlyWhenStale() async throws {
         let store = makeStore()
         let snapshot = try await store.load()

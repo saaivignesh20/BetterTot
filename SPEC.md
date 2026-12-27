@@ -67,13 +67,14 @@ verifies the installed copy, and relaunches it. A failed validation or staged
 replacement preserves the existing installation. The routine never modifies
 Application Support data. Release and CI artifact generation do not invoke it.
 
-`scripts/release.sh` runs the tests and creates a versioned ZIP, unsigned macOS
-installer package, and shared SHA-256 checksum. The app inside both artifacts
-is ad-hoc signed. This is the completed path for the current private/local
-scope. A matching version tag runs the same build in CI and stores it as a
-repository-scoped Actions artifact. The tag workflow does not use Apple
-credentials, notarize the app or installer, create a GitHub Release, or publish
-a Homebrew Cask.
+`scripts/release.sh` runs the tests and creates a versioned ZIP, macOS installer
+package, and shared SHA-256 checksum. By default the app is ad-hoc signed and the
+installer is unsigned. Public releases are built on the maintainer's Mac with
+Developer ID identities, a provisioning profile, and a notarytool profile. The
+script then notarizes and staples the app and the installer. A matching version
+tag runs the ad-hoc build in CI as a check of the tagged source. The tag workflow
+does not use Apple credentials, create a GitHub Release, or publish a Homebrew
+Cask.
 
 ## Repository Layout
 
@@ -92,7 +93,7 @@ docs/RELEASE.md                       Local and tagged-build release runbook
 scripts/bundle.sh                     Universal app bundle builder
 scripts/build-and-install.sh          Local package, install, and relaunch routine
 scripts/install-local.sh              Validated staged application replacement
-scripts/package-installer.sh          Unsigned /Applications installer builder
+scripts/package-installer.sh          /Applications installer builder
 scripts/release.sh                    ZIP, installer, checksum, and verification
 scripts/verify-release.sh             Artifact integrity and signature checks
 .github/workflows/*.yml               CI and read-only tagged-build automation
@@ -817,8 +818,8 @@ Line coverage: 89.13% (5181/5813), minimum 80.00%.
 - Launch-at-login can only be exercised meaningfully from `dist/BetterTot.app`.
 - Backups and recovered journals intentionally preserve user text beyond active
   pad deletion; an explicit "erase history" action does not exist.
-- Notarization and clean-Mac Gatekeeper acceptance are intentionally outside
-  the current private/local distribution scope.
+- Installing on a clean Mac is a manual check. The release script only asks
+  Gatekeeper on the Mac that builds the release.
 - The layered application icon is generated deterministically from
   `Assets/AppIcon.svg` and embedded in release bundles as `BetterTot.icns`.
 

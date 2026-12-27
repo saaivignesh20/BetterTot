@@ -26,6 +26,13 @@
 BetterTot keeps seven lightweight text pads one shortcut away. It is a native
 AppKit application with no BetterTot account or analytics.
 
+Press `Option-Shift-Space` in any app to open the quick bar. It answers questions
+about your notes, takes new ones, and saves links with a short summary.
+
+<p align="center">
+  <img src="./Assets/BetterTot-quick-bar.jpg" alt="BetterTot quick bar answering what is left to do before a trip, from the notes" width="640">
+</p>
+
 ## Install
 
 Get the installer from the [BetterTot website](https://saaivignesh20.github.io/BetterTot/),

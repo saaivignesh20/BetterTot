@@ -7,7 +7,7 @@
   <meta name="description" content="Seven plain-text scratchpads in your macOS menu bar, with Markdown checklists and iCloud backups.">
   <meta property="og:title" content="BetterTot">
   <meta property="og:description" content="Seven plain-text scratchpads, one shortcut away.">
-  <meta property="og:image" content="https://raw.githubusercontent.com/saaivignesh20/BetterTot/main/Assets/BetterTot-demo-still.png">
+  <meta property="og:image" content="https://raw.githubusercontent.com/saaivignesh20/BetterTot/main/Assets/BetterTot-quick-bar.jpg">
   <title>BetterTot - seven scratchpads in your macOS menu bar</title>
   <link rel="icon" href="assets/AppIcon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
@@ -18,6 +18,7 @@
     <symbol id="icon-list-ordered" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5h10m-10 7h10m-10 7h10M4 4h1v5M4 9h2m.5 11H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"/></symbol>
     <symbol id="icon-list-checks" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5h8m-8 7h8m-8 7h8M3 17l2 2l4-4M3 7l2 2l4-4"/></symbol>
     <symbol id="icon-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></symbol>
+    <symbol id="icon-sparkles" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/></g></symbol>
     <symbol id="icon-pin" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/></symbol>
     <symbol id="icon-control-center" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><path d="M4 7h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="currentColor" stroke="none"/><circle cx="16" cy="17" r="2" fill="currentColor" stroke="none"/></g></symbol>
     <symbol id="icon-wifi" viewBox="0 0 24 24"><path fill="currentColor" d="M10.225 20.275Q9.5 19.55 9.5 18.5t.725-1.775T12 16t1.775.725t.725 1.775t-.725 1.775T12 21t-1.775-.725m5.338-9.675q1.687.6 3.062 1.65q.5.375.513.988T18.7 14.3q-.425.425-1.05.438t-1.125-.338q-.95-.65-2.1-1.025T12 13t-2.425.375t-2.1 1.025q-.5.35-1.125.325t-1.05-.45q-.425-.45-.425-1.062t.5-.988q1.375-1.05 3.063-1.638T12 10t3.563.6m2.324-5.575q2.763 1.025 4.963 2.9q.5.425.525 1.05t-.425 1.075q-.425.425-1.05.438t-1.125-.388q-1.8-1.475-4.037-2.287T12 7t-4.737.813T3.225 10.1q-.5.4-1.125.388t-1.05-.438Q.6 9.6.625 8.975t.525-1.05q2.2-1.875 4.963-2.9T12 4t5.888 1.025"/></symbol>
@@ -51,7 +52,7 @@
               <svg aria-hidden="true" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 15V3m9 12v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10l5 5l5-5"/></g></svg>
               <span>Download for macOS</span>
             </a>
-            <p class="hero-meta"><span class="download-count"><span id="github-downloads">5</span> downloads</span><span class="hero-version">&middot; Version <span id="latest-version">0.5.0</span></span></p>
+            <p class="hero-meta"><span class="download-count"><span id="github-downloads">5</span> downloads</span><span class="hero-version">&middot; Version <span id="latest-version">0.7.0</span></span></p>
             <p class="release-note">macOS 13 or later</p>
           </div>
         </div>
@@ -61,7 +62,7 @@
             <div class="hero-popover hero-clean-popover">
               <div class="tot-toolbar"><span class="close-dot">&times;</span><span class="color-dots"><i class="dot dot-yellow active"></i><i class="dot dot-orange"></i><i class="dot dot-red"></i><i class="dot dot-purple"></i><i class="dot dot-blue"></i><i class="dot dot-cyan"></i><i class="dot dot-green"></i></span><span class="toolbar-icon"><svg><use href="#icon-pin"/></svg></span></div>
               <div class="hero-demo-body"><p class="checklist-line"><span class="check checked"></span>Review the latest draft</p><p class="checklist-line"><span class="check"></span>Send the final build</p><p class="hero-demo-cursor">Meeting moved to 3:30.</p></div>
-              <div class="tot-footer"><span class="footer-stats">Ask AI &#8984;K</span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
+              <div class="tot-footer"><span class="footer-stats"><svg aria-hidden="true"><use href="#icon-sparkles"/></svg>Ask AI <kbd>&#8984;K</kbd></span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
             </div>
           </div>
         </figure>
@@ -89,18 +90,31 @@
           <div class="capture-panel-shell" role="img" aria-label="BetterTot scratchpad opened from the menu bar, showing release notes and list controls">
             <div class="tot-popover">
               <div class="tot-toolbar"><span class="close-dot">&times;</span><span class="color-dots"><i class="dot dot-yellow active"></i><i class="dot dot-orange"></i><i class="dot dot-red"></i><i class="dot dot-purple"></i><i class="dot dot-blue"></i><i class="dot dot-cyan"></i><i class="dot dot-green"></i></span><span class="toolbar-icon"><svg><use href="#icon-pin"/></svg></span></div>
-              <div class="pad-content"><h3>Release notes</h3><p>Keep each project close without a folder tree.</p><p>- Fix the details<br>- Ship the build</p></div>
-              <div class="tot-footer"><span class="footer-stats">Ask AI &#8984;K</span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
+              <div class="pad-content"><h3>Release notes</h3><p>Keep each project close without a folder tree.</p><p class="bullet-line"><span class="bullet"></span>Fix the details</p><p class="bullet-line"><span class="bullet"></span>Ship the build</p></div>
+              <div class="tot-footer"><span class="footer-stats"><svg aria-hidden="true"><use href="#icon-sparkles"/></svg>Ask AI <kbd>&#8984;K</kbd></span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
             </div>
           </div>
         </figure>
       </div>
     </section>
 
-    <section class="feature-section feature-section-dark" aria-labelledby="pads-title">
+    <section class="feature-section feature-section-paper" aria-labelledby="quick-bar-title">
       <div class="section-inner feature-layout feature-layout-reverse">
         <div class="feature-copy">
-          <p class="feature-kicker">02 / Seven pads</p>
+          <p class="feature-kicker">02 / Quick bar</p>
+          <h2 id="quick-bar-title">Ask about your notes from any app.</h2>
+          <p>Press Option-Shift-Space, then ask a question, write a note, or paste a link to save it with a short summary. The AI runs on your Mac and needs macOS 26 with Apple Intelligence.</p>
+        </div>
+        <figure class="feature-art">
+          <img class="settings-shot" src="assets/BetterTot-quick-bar.jpg" width="1280" height="674" loading="lazy" alt="BetterTot quick bar answering what is left to do before a trip, from the notes">
+        </figure>
+      </div>
+    </section>
+
+    <section class="feature-section feature-section-dark" aria-labelledby="pads-title">
+      <div class="section-inner feature-layout">
+        <div class="feature-copy">
+          <p class="feature-kicker">03 / Seven pads</p>
           <h2 id="pads-title">A pad for each thread.</h2>
           <p>Each colored dot opens a separate pad. Switch with Command-1 through Command-7 and keep work, errands, and temporary text apart.</p>
         </div>
@@ -109,7 +123,7 @@
             <div class="tot-popover">
               <div class="tot-toolbar"><span class="close-dot">&times;</span><span class="color-dots"><i class="dot dot-yellow active"></i><i class="dot dot-orange"></i><i class="dot dot-red"></i><i class="dot dot-purple"></i><i class="dot dot-blue"></i><i class="dot dot-cyan"></i><i class="dot dot-green"></i></span><span class="toolbar-icon"><svg><use href="#icon-pin"/></svg></span></div>
               <div class="pad-content"><h3>Release notes</h3><p>Check the installer on an Intel Mac.</p><p>Switch pads with <code>Command&nbsp;1</code> through <code>Command&nbsp;7</code>.</p></div>
-              <div class="tot-footer"><span class="footer-stats">Ask AI &#8984;K</span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
+              <div class="tot-footer"><span class="footer-stats"><svg aria-hidden="true"><use href="#icon-sparkles"/></svg>Ask AI <kbd>&#8984;K</kbd></span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
             </div>
           </div>
         </figure>
@@ -117,9 +131,9 @@
     </section>
 
     <section class="feature-section feature-section-paper" aria-labelledby="markdown-title">
-      <div class="section-inner feature-layout">
+      <div class="section-inner feature-layout feature-layout-reverse">
         <div class="feature-copy">
-          <p class="feature-kicker">03 / Markdown and checklists</p>
+          <p class="feature-kicker">04 / Markdown and checklists</p>
           <h2 id="markdown-title">Plain text, with useful structure.</h2>
           <p>Type Markdown for headings, emphasis, code, links, lists, and tasks. BetterTot styles it in place while the files remain ordinary UTF-8 text.</p>
         </div>
@@ -128,7 +142,7 @@
             <div class="tot-popover">
               <div class="tot-toolbar"><span class="close-dot">&times;</span><span class="color-dots"><i class="dot dot-yellow active"></i><i class="dot dot-orange"></i><i class="dot dot-red"></i><i class="dot dot-purple"></i><i class="dot dot-blue"></i><i class="dot dot-cyan"></i><i class="dot dot-green"></i></span><span class="toolbar-icon"><svg><use href="#icon-pin"/></svg></span></div>
               <div class="markdown-body"><h3>Trip checklist</h3><p class="checklist-line"><span class="check checked"></span>Download the tickets</p><p class="checklist-line"><span class="check"></span>Charge the camera</p><p class="bullet-line"><span class="bullet"></span>Museum closes at 5</p></div>
-              <div class="tot-footer"><span class="footer-stats">Ask AI &#8984;K</span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
+              <div class="tot-footer"><span class="footer-stats"><svg aria-hidden="true"><use href="#icon-sparkles"/></svg>Ask AI <kbd>&#8984;K</kbd></span><span class="footer-tools"><span class="footer-tool" role="img" aria-label="Bulleted list" title="Bulleted list"><svg><use href="#icon-list"/></svg></span><span class="footer-tool" role="img" aria-label="Numbered list" title="Numbered list"><svg><use href="#icon-list-ordered"/></svg></span><span class="footer-tool" role="img" aria-label="Checklist" title="Checklist"><svg><use href="#icon-list-checks"/></svg></span></span><span class="footer-tool footer-settings" role="img" aria-label="Settings" title="Settings"><svg><use href="#icon-settings"/></svg></span></div>
             </div>
           </div>
         </figure>
@@ -136,14 +150,14 @@
     </section>
 
     <section class="feature-section feature-section-dark" aria-labelledby="backup-title">
-      <div class="section-inner feature-layout feature-layout-reverse">
+      <div class="section-inner feature-layout">
         <div class="feature-copy">
-          <p class="feature-kicker">04 / Security</p>
+          <p class="feature-kicker">05 / Security</p>
           <h2 id="backup-title">Lock your notes with a password.</h2>
-          <p>Turn on encryption in Settings to protect notes and new iCloud backups with AES-256. Unlock with your password or Touch ID. BetterTot cannot recover a lost password.</p>
+          <p>Turn on encryption in Settings to protect notes and new iCloud backups with AES-256. Unlock with iCloud Keychain, Touch ID or your password. BetterTot cannot recover a lost password.</p>
         </div>
         <figure class="feature-art">
-          <img class="settings-shot" src="assets/BetterTot-settings-security.png" width="1261" height="896" loading="lazy" alt="BetterTot Security settings with Encrypt Notes turned on">
+          <img class="settings-shot" src="assets/BetterTot-settings-security.png" width="1261" height="896" loading="lazy" alt="BetterTot Security settings with Encrypt Notes, iCloud Keychain and Touch ID turned on">
         </figure>
       </div>
     </section>

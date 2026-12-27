@@ -674,7 +674,7 @@ final class PanelControllerTests: XCTestCase {
         controller.show()
         controller.handleOutsideClick(
             window: nil,
-            screenLocation: NSPoint(x: frame.maxX + 100, y: frame.minY - 100))
+            screenLocation: NSPoint(x: panel.frame.minX - 50, y: panel.frame.midY))
         XCTAssertFalse(panel.isVisible)
     }
 

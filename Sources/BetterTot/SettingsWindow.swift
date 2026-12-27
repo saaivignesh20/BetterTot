@@ -107,7 +107,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let checkForUpdates: @MainActor () async throws -> UpdateCheckOutcome
     private let currentVersion: String
     private let currentBuild: String
-    private let settingsView = SettingsContentView()
+    let settingsView = SettingsContentView()
 
     private var quickBarShortcutService: GlobalShortcutService?
     private var recordingMonitor: Any?
@@ -573,7 +573,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         failure: String,
         prepare: @escaping @MainActor () async -> (@MainActor () async throws -> Void)?
     ) {
-        guard encryptionTask == nil, let workspaceManager else { return }
+        guard encryptionTask == nil, let workspaceManager else {
+            // The switch already moved. Show what is really saved.
+            Task { await refreshEncryption() }
+            return
+        }
         encryptionTask = Task { @MainActor [weak self] in
             if let change = await prepare() {
                 await self?.refreshEncryption()

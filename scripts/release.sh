@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 BUILD_NUMBER="${BETTERTOT_BUILD_NUMBER:-1}"
 SIGN_IDENTITY="${BETTERTOT_SIGN_IDENTITY:--}"
+NOTARY_PROFILE="${BETTERTOT_NOTARY_PROFILE:-}"
 REPOSITORY=""
 DRY_RUN=false
 SKIP_TESTS=false
@@ -26,12 +27,24 @@ Options:
 
 Environment equivalents:
   BETTERTOT_BUILD_NUMBER, BETTERTOT_SIGN_IDENTITY
+
+A public release also needs:
+  BETTERTOT_PROVISIONING_PROFILE  Developer ID profile, for iCloud Keychain
+  BETTERTOT_INSTALLER_IDENTITY    Developer ID Installer identity
+  BETTERTOT_NOTARY_PROFILE        notarytool keychain profile; notarizes both files
 EOF
 }
 
 die() {
     printf 'release.sh: %s\n' "$1" >&2
     exit 1
+}
+
+# A rejected upload gets no ticket, so stapling it fails and stops the release.
+notarize() {
+    local upload="$1" target="$2"
+    xcrun notarytool submit "$upload" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$target"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -76,6 +89,11 @@ done
     die "version must be a semantic version such as 1.2.3"
 [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || \
     die "build number must be a positive integer"
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    [[ "$SIGN_IDENTITY" != "-" && -n "${BETTERTOT_INSTALLER_IDENTITY:-}" && \
+        -n "${BETTERTOT_PROVISIONING_PROFILE:-}" ]] || \
+        die "notarization needs both Developer ID identities and the provisioning profile"
+fi
 if [[ -n "$REPOSITORY" && ! "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
     die "repository must use owner/name format"
 fi
@@ -110,11 +128,22 @@ rm -f "$ZIP" "$PKG" "$OUT/$CHECKSUM_NAME" "$OUT/bettertot.rb"
     --output "$APP"
 
 ditto -c -k --norsrc --noextattr --keepParent "$APP" "$ZIP"
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    notarize "$ZIP" "$APP"
+    spctl --assess --type execute --verbose=2 "$APP"
+    # Pack the app again, now with its ticket.
+    rm "$ZIP"
+    ditto -c -k --norsrc --noextattr --keepParent "$APP" "$ZIP"
+fi
 
 "$ROOT/scripts/package-installer.sh" \
     --version "$VERSION" \
     --application "$APP" \
     --output "$PKG"
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    notarize "$PKG" "$PKG"
+    spctl --assess --type install --verbose=2 "$PKG"
+fi
 
 (
     cd "$OUT"

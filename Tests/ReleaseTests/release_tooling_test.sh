@@ -74,6 +74,12 @@ assert_fails "non-numeric build numbers must be rejected" \
 assert_contains "$(cat "$TMP_DIR/stderr")" "build number" \
     "invalid build-number error must be actionable"
 
+assert_fails "notarization must be refused without Developer ID signing" \
+    env BETTERTOT_NOTARY_PROFILE=example \
+    "$ROOT/scripts/release.sh" --version 1.2.3 --dry-run
+assert_contains "$(cat "$TMP_DIR/stderr")" "Developer ID" \
+    "the notarization error must name what is missing"
+
 dry_run_output="$("$ROOT/scripts/release.sh" \
     --version 1.2.3 \
     --build-number 42 \

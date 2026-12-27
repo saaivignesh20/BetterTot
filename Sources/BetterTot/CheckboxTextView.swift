@@ -285,6 +285,10 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
     /// `pendingInlineStyleLocation`.
     private var pendingInlineStyles: [MarkdownInlineStyle] = []
     private var pendingInlineStyleLocation = NSNotFound
+    /// Closing markers followed by spaces typed inside the styled text. The next word
+    /// moves the markers behind it. Only valid while the caret stays at `caret`.
+    private var spaceAfterStyle: (closing: NSRange, caret: Int)?
+    private var isTyping = false
 
     static func makeScrollable() -> (scrollView: NSScrollView, textView: CheckboxTextView) {
         let textView = CheckboxTextView(frame: .zero)
@@ -335,7 +339,9 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
         _ proposed: NSRange,
         from previous: NSRange
     ) -> NSRange {
-        guard proposed.length == 0,
+        // Typing also moves the caret, but it must stay inside the styled text.
+        guard !isTyping, !hasMarkedText(),
+              proposed.length == 0,
               previous.length == 0,
               proposed.location != previous.location,
               proposed.location < attributedString().length,
@@ -623,6 +629,15 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
 
         let markers = style.markers
         if selection.length == 0 {
+            if let space = spaceAfterStyle, space.caret == selection.location,
+               style.markerPairs.contains(where: {
+                   (attributedString().string as NSString)
+                       .substring(with: space.closing).hasPrefix($0.closing)
+               }) {
+                // The caret is already behind the styled text.
+                spaceAfterStyle = nil
+                return true
+            }
             if pendingInlineStyleLocation != selection.location {
                 pendingInlineStyles.removeAll()
             }
@@ -701,7 +716,9 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
         var range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
         let styles = pendingInlineStyles
         let stylesApply = range.length == 0 && range.location == pendingInlineStyleLocation
+        let space = spaceAfterStyle
         pendingInlineStyles.removeAll()
+        spaceAfterStyle = nil
         if let inserted = Self.stringValue(of: insertString),
            range.location != NSNotFound,
            NSMaxRange(range) <= attributedString().length,
@@ -709,6 +726,7 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
             if inserted.contains(where: \.isNewline) {
                 if range.length == 0 {
                     range.location = locationPastTrailingHiddenSyntax(range.location)
+                    setSelectedRange(range)
                     super.insertText(insertString, replacementRange: range)
                     return
                 }
@@ -732,6 +750,43 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
                     length: 0
                 ))
                 return
+            } else if range.length == 0, !inserted.isEmpty {
+                let isSpace = inserted.allSatisfy(\.isWhitespace)
+                if let space, space.caret == range.location {
+                    if isSpace {
+                        super.insertText(insertString, replacementRange: range)
+                        spaceAfterStyle = (space.closing, selectedRange().location)
+                        return
+                    }
+                    let text = attributedString().string as NSString
+                    let closing = text.substring(with: space.closing)
+                    let end = NSMaxRange(space.closing)
+                    let spaces = text.substring(
+                        with: NSRange(location: end, length: range.location - end)
+                    )
+                    replaceCharacters(
+                        in: NSRange(
+                            location: space.closing.location,
+                            length: range.location - space.closing.location
+                        ),
+                        withSourceText: spaces + inserted + closing
+                    )
+                    setSelectedRange(NSRange(
+                        location: selectedRange().location - space.closing.length,
+                        length: 0
+                    ))
+                    return
+                }
+                if isSpace, let closing = MarkdownInlineStyle.allCases.lazy.compactMap({
+                    self.closingSyntaxRange(for: $0, at: range.location)
+                }).first {
+                    // Closing markers do not work after a space.
+                    let end = NSRange(location: NSMaxRange(closing), length: 0)
+                    setSelectedRange(end)
+                    super.insertText(insertString, replacementRange: end)
+                    spaceAfterStyle = (closing, selectedRange().location)
+                    return
+                }
             }
         }
         guard let inserted = Self.stringValue(of: insertString),
@@ -742,7 +797,9 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
                 inserting: inserted,
                 replacing: range
               ) else {
+            isTyping = true
             super.insertText(insertString, replacementRange: replacementRange)
+            isTyping = false
             return
         }
 
@@ -1020,6 +1077,18 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
         guard style.markerPairs.contains(where: { syntax.hasPrefix($0.closing) }) else {
             return nil
         }
+        // Opening markers look the same, but close nothing before them.
+        let lineStart = (text.string as NSString)
+            .lineRange(for: NSRange(location: location, length: 0)).location
+        let line = NSMutableAttributedString(attributedString: text.attributedSubstring(
+            from: NSRange(location: lineStart, length: NSMaxRange(hidden) - lineStart)
+        ))
+        _ = MarkdownStyling.apply(to: line, baseFont: editorBaseFont, tintColor: checkboxTintColor)
+        guard line.attribute(
+            MarkdownStyling.hiddenSyntaxAttribute,
+            at: location - lineStart,
+            effectiveRange: nil
+        ) != nil else { return nil }
         return hidden
     }
 

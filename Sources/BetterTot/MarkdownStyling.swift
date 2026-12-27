@@ -1,6 +1,6 @@
 import AppKit
 
-enum MarkdownInlineStyle: Hashable {
+enum MarkdownInlineStyle: CaseIterable, Hashable {
     case bold
     case italic
     case underline

@@ -391,6 +391,36 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(delegate.panelController?.currentSourceText, "typed just before the lock")
     }
 
+    func testKeychainSwitchSavesAndTheNextLaunchOpensByItself() async throws {
+        let store = WorkspaceStore(root: root, keychain: keychain.access)
+        _ = try await store.load()
+        try await store.turnOnEncryption(password: "correct horse", touchID: false, rounds: 1_000)
+
+        let delegate = makeDelegate()
+        self.delegate = delegate
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        await delegate.launchTask?.value
+        let unlockPanel = try XCTUnwrap(delegate.unlockPanel)
+        await unlockPanel.unlock { try await $0.unlock(password: "correct horse") }
+
+        delegate.openSettings(nil)
+        let settings = try XCTUnwrap(delegate.settingsController as? SettingsWindowController)
+        defer { settings.close() }
+        await settings.refreshEncryption()
+        XCTAssertTrue(settings.settingsView.keychainUnlock.isEnabled)
+        settings.settingsView.keychainUnlock.performClick(nil)
+        await settings.waitForEncryptionChange()
+
+        XCTAssertEqual(settings.settingsView.keychainUnlock.state, .on)
+        let vaultURL = await store.vaultURL
+        XCTAssertNotNil(try WorkspaceStore.readVault(at: vaultURL).keychainID)
+        let restarted = WorkspaceStore(root: root, keychain: keychain.access)
+        let opened = await restarted.unlockWithKeychain()
+        XCTAssertTrue(opened)
+    }
+
     func testKeychainNotesOpenAtLaunchAndLockOnlyWhenThePersonAsks() async throws {
         let original = PasswordPrompt.run
         defer { PasswordPrompt.run = original }

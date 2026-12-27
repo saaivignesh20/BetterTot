@@ -375,6 +375,61 @@ final class CheckboxInteractionTests: XCTestCase {
         XCTAssertEqual(checkboxTextView.sourceText, "**word**\nplain")
     }
 
+    private func type(_ text: String) {
+        for character in text {
+            checkboxTextView.insertText(
+                String(character),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+        }
+    }
+
+    func testStyleStaysOnWhileTypingLetterByLetter() {
+        let cases: [(style: MarkdownInlineStyle, source: String)] = [
+            (.bold, "**two  words, here**"),
+            (.italic, "*two  words, here*"),
+            (.underline, "<u>two  words, here</u>"),
+            (.strikethrough, "~~two  words, here~~"),
+        ]
+        for prefix in ["", "Start ", "* ", "- [ ] ", "# "] {
+            for item in cases {
+                controller.applyToCurrentPad(prefix, replacing: true)
+                checkboxTextView.setSelectedRange(NSRange(
+                    location: checkboxTextView.attributedString().length,
+                    length: 0
+                ))
+                XCTAssertTrue(checkboxTextView.toggleInlineStyle(item.style))
+                type("two  words, here")
+                XCTAssertEqual(checkboxTextView.sourceText, prefix + item.source)
+            }
+        }
+    }
+
+    func testCommandBoldAfterTypedSpaceEndsBold() {
+        controller.applyToCurrentPad("", replacing: true)
+        XCTAssertTrue(checkboxTextView.toggleInlineStyle(.bold))
+        type("bold ")
+        XCTAssertEqual(checkboxTextView.sourceText, "**bold** ")
+        XCTAssertTrue(checkboxTextView.toggleInlineStyle(.bold))
+        type("plain")
+        XCTAssertEqual(checkboxTextView.sourceText, "**bold** plain")
+    }
+
+    func testBoldAndItalicTogetherStayOnAcrossWords() {
+        controller.applyToCurrentPad("", replacing: true)
+        XCTAssertTrue(checkboxTextView.toggleInlineStyle(.bold))
+        XCTAssertTrue(checkboxTextView.toggleInlineStyle(.italic))
+        type("both of us")
+        XCTAssertEqual(checkboxTextView.sourceText, "***both of us***")
+    }
+
+    func testSpaceBeforeOpeningMarkersStaysOutsideBold() {
+        controller.applyToCurrentPad("foo**bar**", replacing: true)
+        checkboxTextView.setSelectedRange(NSRange(location: 3, length: 0))
+        type(" ")
+        XCTAssertEqual(checkboxTextView.sourceText, "foo **bar**")
+    }
+
     func testCommandItalicOnBoldTextAddsItalicInsteadOfStrippingBold() throws {
         controller.applyToCurrentPad("**both**", replacing: true)
         let display = checkboxTextView.attributedString().string as NSString

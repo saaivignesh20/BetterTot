@@ -5,12 +5,13 @@ VERSION=""
 APPLICATION=""
 OUTPUT=""
 PACKAGE_IDENTIFIER="org.bettertot.BetterTot.pkg"
+INSTALLER_IDENTITY="${BETTERTOT_INSTALLER_IDENTITY:-}"
 
 usage() {
     cat <<'EOF'
 Usage: scripts/package-installer.sh [options]
 
-Create an unsigned macOS installer package for BetterTot.
+Create a macOS installer package for BetterTot.
 
 Options:
   --version VERSION      Semantic version embedded in the package
@@ -18,8 +19,8 @@ Options:
   --output PATH          Destination .pkg path
   --help                 Show this help
 
-The package installs BetterTot.app into /Applications. It is unsigned and
-unnotarized, matching the repository-only ad-hoc release scope.
+The package installs BetterTot.app into /Applications. It is unsigned unless
+BETTERTOT_INSTALLER_IDENTITY names a Developer ID Installer identity.
 EOF
 }
 
@@ -99,5 +100,11 @@ if pkgutil --payload-files "$FINAL_PACKAGE" |
     die "installer payload contains AppleDouble metadata"
 fi
 
-mv "$FINAL_PACKAGE" "$OUTPUT"
-printf 'Built unsigned installer %s\n' "$OUTPUT"
+if [[ -n "$INSTALLER_IDENTITY" ]]; then
+    productsign --timestamp --sign "$INSTALLER_IDENTITY" "$FINAL_PACKAGE" "$TMP_DIR/signed.pkg"
+    mv "$TMP_DIR/signed.pkg" "$OUTPUT"
+    printf 'Built installer %s (signed with %s)\n' "$OUTPUT" "$INSTALLER_IDENTITY"
+else
+    mv "$FINAL_PACKAGE" "$OUTPUT"
+    printf 'Built unsigned installer %s\n' "$OUTPUT"
+fi

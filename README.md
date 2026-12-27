@@ -26,10 +26,6 @@
 BetterTot keeps seven lightweight text pads one shortcut away. It is a native
 AppKit application with no BetterTot account or analytics.
 
-> [!IMPORTANT]
-> BetterTot releases are ad-hoc signed and are not notarized by Apple. macOS
-> may require explicit approval in Privacy & Security before first launch.
-
 ## Install
 
 Get the installer from the [BetterTot website](https://saaivignesh20.github.io/BetterTot/),
@@ -39,18 +35,9 @@ then verify it with the published SHA-256 checksum. The package installs
 BetterTot in `/Applications`; the ZIP can be extracted and moved there
 manually.
 
-BetterTot currently has no Apple Developer ID signature: the app is ad-hoc
-signed, the installer package is unsigned, and neither is notarized. After you
-verify that the downloaded file's SHA-256 value matches the release checksum:
-
-1. Open the `.pkg` and attempt the installation normally.
-2. If macOS blocks it, open **System Settings → Privacy & Security**.
-3. In **Security**, click **Open Anyway**, authenticate, then confirm **Open**.
-
-Only override the warning for a checksum-verified download from this repository.
-Apple documents this one-time exception in
-[Open an app by overriding security settings](https://support.apple.com/guide/mac-help/open-an-app-by-overriding-security-settings-mh40617/mac).
-Never disable Gatekeeper globally.
+Since 0.7.0, the app and the installer are signed with an Apple Developer ID and
+notarized by Apple. If macOS says it cannot check a download, do not open it. Get
+it again from the release page.
 
 ## Build from Source
 

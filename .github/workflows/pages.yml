@@ -9,12 +9,7 @@ on:
       - "site/**"
       - "Assets/AppIcon.svg"
       - "Assets/MenuBarIcon.png"
-      - "Assets/BetterTot-demo.gif"
-      - "Assets/BetterTot-demo-still.png"
-      - "Assets/BetterTot-feature-capture.png"
-      - "Assets/BetterTot-feature-pads.png"
-      - "Assets/BetterTot-feature-markdown.png"
-      - "Assets/BetterTot-feature-backups.png"
+      - "Assets/BetterTot-quick-bar.jpg"
       - "Assets/BetterTot-desktop-nature.jpg"
       - "Assets/BetterTot-settings-security.png"
       - ".github/workflows/pages.yml"
@@ -47,12 +42,7 @@ jobs:
           cp \
             Assets/AppIcon.svg \
             Assets/MenuBarIcon.png \
-            Assets/BetterTot-demo.gif \
-            Assets/BetterTot-demo-still.png \
-            Assets/BetterTot-feature-capture.png \
-            Assets/BetterTot-feature-pads.png \
-            Assets/BetterTot-feature-markdown.png \
-            Assets/BetterTot-feature-backups.png \
+            Assets/BetterTot-quick-bar.jpg \
             Assets/BetterTot-desktop-nature.jpg \
             Assets/BetterTot-settings-security.png \
             _site/assets/

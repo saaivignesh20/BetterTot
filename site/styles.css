@@ -331,11 +331,11 @@ h1 {
 .menubar-clock { display: inline-flex; font-variant-numeric: tabular-nums; gap: 6px; margin-left: 2px; }
 .capture-menubar .menubar-control { height: 14px; width: 14px; }
 .capture-menubar .menubar-bettertot {
-  background: transparent;
-  border-radius: 0;
+  background: rgba(255, 255, 255, 0.26);
+  border-radius: 11px;
   box-shadow: none;
-  height: 18px;
-  width: 18px;
+  height: 22px;
+  width: 34px;
 }
 .capture-menubar .menubar-bettertot img { border-radius: 0; height: 17px; width: 17px; }
 
@@ -494,8 +494,6 @@ h2 {
 }
 
 .close-dot {
-  border: 2px solid #8a8b91;
-  border-radius: 50%;
   color: #bfc0c4;
   flex: 0 0 auto;
   font-size: 0;
@@ -512,25 +510,24 @@ h2 {
   height: 2px;
   left: 3px;
   position: absolute;
-  top: 7px;
-  width: 10px;
+  top: 9px;
+  width: 14px;
 }
 
 .close-dot::before { transform: rotate(45deg); }
 .close-dot::after { transform: rotate(-45deg); }
 
-.color-dots { display: flex; flex: 1; gap: 14px; justify-content: center; }
+.color-dots { display: flex; flex: 1; gap: 18px; justify-content: center; }
 
 .dot {
-  background: transparent;
-  border: 2px solid currentColor;
+  background: currentColor;
   border-radius: 50%;
   display: inline-block;
-  height: 16px;
-  width: 16px;
+  height: 12px;
+  width: 12px;
 }
 
-.dot.active { background: currentColor; }
+.dot.active { outline: 2px solid currentColor; outline-offset: 2px; }
 .dot-yellow { color: #ffda3e; }
 .dot-orange { color: #ff9518; }
 .dot-red { color: #ff4f4f; }
@@ -578,7 +575,9 @@ h2 {
 .footer-tools { align-items: center; display: flex; gap: 6px; margin-left: auto; }
 .footer-tool { align-items: center; color: #a9a9b0; display: inline-flex; height: 22px; justify-content: center; width: 22px; }
 .footer-tool svg { height: 20px; width: 20px; stroke-width: 2.35; }
-.footer-stats { flex: 0 1 auto; text-align: left; white-space: nowrap; }
+.footer-stats { align-items: center; color: #e3e3e5; display: flex; flex: 0 1 auto; font-weight: 600; gap: 6px; white-space: nowrap; }
+.footer-stats svg { height: 14px; width: 14px; }
+.footer-stats kbd { background: rgba(255, 255, 255, 0.12); border-radius: 4px; font: inherit; padding: 1px 5px; }
 .footer-settings { margin-left: 0; }
 
 .pad-content { min-height: 0; }

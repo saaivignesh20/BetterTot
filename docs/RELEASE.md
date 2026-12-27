@@ -1,62 +1,31 @@
 # BetterTot Release Runbook
 
-BetterTot ships as an ad-hoc-signed macOS application in a ZIP and an unsigned
-installer package. Tagged builds are stored as repository-scoped GitHub
-Actions artifacts. A maintainer may also publish those verified files to
-GitHub Releases. The automated workflow does not use Apple credentials,
-notarize either artifact, create a GitHub Release, or publish a Homebrew Cask.
-
-## Release Scope
-
-- Releases remain development builds until Developer ID signing and
-  notarization are available.
-- The application is universal (`arm64` and `x86_64`) and ad-hoc signed.
-- The ZIP, installer package, and SHA-256 checksum are retained by GitHub
-  Actions for 90 days.
-- Apple Developer Program access and App Store access are not required.
-- Public GitHub Release assets are not notarized macOS distributions.
-- Do not publish 0.7.0 from the tagged workflow. It is ad-hoc signed there, so iCloud
-  Keychain does not work. First add signing and notarization on the maintainer's Mac.
-  This waits until Apple corrects the name on the developer account.
+Public releases are built, signed and notarized on the maintainer's Mac, then
+uploaded to GitHub Releases. Apple keys never leave that Mac. The `Tagged Build`
+workflow builds the same tag without Apple credentials, to check the tagged source.
+Its files are ad-hoc signed, cannot use iCloud Keychain, and must not be published.
 
 ## Prerequisites
 
-- Xcode 27 for a full local candidate. Builds made with an SDK older than
-  macOS 26 leave out Liquid Glass and Ask AI.
-- Apache 2.0 `LICENSE` and `NOTICE` files committed.
+- Xcode 27, or its Command Line Tools with `--skip-tests` after CI passed the same
+  commit. Builds made with an SDK older than macOS 26 leave out Liquid Glass and Ask AI.
 - The version in `VERSION` matches `docs/releases/<version>.md`.
-- The full automated suite passes.
-- The release commit is pushed to `main`.
-
-Complete the manual checklist before sharing an artifact outside the repository
-maintainers.
-
-## Local Candidate
-
-Build and verify the same ad-hoc artifact locally:
+- `Developer ID Application` and `Developer ID Installer` identities in the login
+  keychain, and the `BetterTot Developer ID` provisioning profile.
+- A notarytool profile. The command asks for an app-specific password from
+  [account.apple.com](https://account.apple.com) and keeps it in the keychain:
 
 ```sh
-scripts/release.sh
+xcrun notarytool store-credentials bettertot --apple-id <apple-id> --team-id 5MFAHP7Z2N
 ```
 
-The command runs the complete test suite and creates:
+- The [manual checklist](MANUAL_TESTING.md) is complete.
 
-```text
-dist/release/BetterTot-<version>.zip
-dist/release/BetterTot-<version>.pkg
-dist/release/BetterTot-<version>.sha256
-```
+## Local Builds
 
-This artifact-only command never changes the installed application. During
-local development, build the app and installer package, safely update
-`/Applications/BetterTot.app`, and relaunch the installed copy with:
-
-```sh
-scripts/build-and-install.sh
-```
-
-To use iCloud Keychain, the app needs a Developer ID signature and a Developer ID
-provisioning profile. Without them it is ad-hoc signed and asks for the password:
+Without any settings, `scripts/release.sh` makes an ad-hoc signed app and an unsigned
+installer in `dist/release`. To build BetterTot and update the copy in
+`/Applications`, run:
 
 ```sh
 BETTERTOT_SIGN_IDENTITY="Developer ID Application" \
@@ -64,29 +33,16 @@ BETTERTOT_PROVISIONING_PROFILE="$HOME/.bettertot-signing/BetterTot.provisionprof
 scripts/build-and-install.sh
 ```
 
-The local update routine validates the source and existing bundle identifiers
-and signatures, stages the replacement under `/Applications`, and keeps the
-previous copy until the atomic replacement verifies. Because local builds are
-ad-hoc signed, signature validation detects corruption but does not establish
-publisher identity. The routine does not request elevation;
-use the normal installer package when `/Applications` is not writable.
-If macOS denies the terminal permission to ask BetterTot to quit, quit the app
-manually and rerun the command; no replacement occurs before BetterTot exits.
+Without the two settings the copy is ad-hoc signed and cannot use iCloud Keychain.
+The script checks the new copy before it replaces the old one, and does not ask for
+administrator rights. If macOS does not let the terminal quit BetterTot, quit it and
+run the command again.
 
-Verify an existing artifact independently:
+## Publish a Release
 
-```sh
-scripts/verify-release.sh \
-  --version "$(tr -d '[:space:]' < VERSION)" \
-  --directory dist/release
-```
-
-## Create the Tag
-
-1. Confirm `main` is clean and synchronized with `origin/main`.
-2. Run `scripts/release.sh`.
-3. Create an annotated tag matching `VERSION`.
-4. Push the tag.
+1. Merge the release commit to `main` and check that CI passed.
+2. Create and push an annotated tag. Wait for the `Tagged Build` workflow to pass.
+   It rejects a wrong version, missing notes or legal files, and tags outside `main`.
 
 ```sh
 version="$(tr -d '[:space:]' < VERSION)"
@@ -94,71 +50,42 @@ git tag -a "v$version" -m "BetterTot $version"
 git push origin "v$version"
 ```
 
-The `Tagged Build` workflow rejects a mismatched version, missing legal files,
-missing release notes, or a tag outside `main` history. It then runs the full
-suite, builds and verifies the ZIP and installer, and uploads these files:
-
-```text
-BetterTot-<version>.zip
-BetterTot-<version>.pkg
-BetterTot-<version>.sha256
-release-notes.md
-TAGGED-BUILD-NOTICE.txt
-```
-
-The workflow has read-only repository permissions and receives no Apple
-credentials. It intentionally does not create a GitHub Release.
-
-## Publish the GitHub Release
-
-After the annotated tag is pushed and the `Tagged Build` workflow succeeds,
-download its artifact, verify it, and publish those files with the curated
-notes:
+3. Build, sign and notarize from the tagged commit with no local changes. The build
+   number comes from the workflow run, so it always goes up.
 
 ```sh
-version="$(tr -d '[:space:]' < VERSION)"
-sha="$(git rev-parse "v$version^{commit}")"
-run="$(gh run list --workflow release.yml --commit "$sha" --limit 1 \
-  --json databaseId --jq '.[0].databaseId')"
-gh run download "$run" --name "BetterTot-v$version-$sha" --dir "dist/tagged-$version"
-scripts/verify-release.sh --version "$version" --directory "dist/tagged-$version"
+number="$(gh run list --workflow release.yml --branch "v$version" --limit 1 \
+  --json number --jq '.[0].number')"
+BETTERTOT_SIGN_IDENTITY="Developer ID Application" \
+BETTERTOT_INSTALLER_IDENTITY="Developer ID Installer" \
+BETTERTOT_PROVISIONING_PROFILE="$HOME/.bettertot-signing/BetterTot.provisionprofile" \
+BETTERTOT_NOTARY_PROFILE=bettertot \
+scripts/release.sh --build-number "$number"
+```
+
+   The script stops if Apple rejects a file or Gatekeeper does not accept it. To see
+   why Apple rejected a file, run
+   `xcrun notarytool log <id> --keychain-profile bettertot`.
+
+4. Publish the files:
+
+```sh
 gh release create "v$version" \
-  "dist/tagged-$version/BetterTot-$version.zip" \
-  "dist/tagged-$version/BetterTot-$version.pkg" \
-  "dist/tagged-$version/BetterTot-$version.sha256" \
+  "dist/release/BetterTot-$version.zip" \
+  "dist/release/BetterTot-$version.pkg" \
+  "dist/release/BetterTot-$version.sha256" \
   --title "BetterTot $version" \
   --notes-file "docs/releases/$version.md" \
   --verify-tag
 ```
 
-Do not publish artifacts built from a different commit than the release tag.
-Keep the ad-hoc signing and notarization limitations visible in the release
-notes.
+5. Download the installer with the website button and open it.
 
-## Installation
+## Certificates
 
-Download the assets from the GitHub Release or the tagged artifact from its
-GitHub Actions run and verify both distributables:
-
-```sh
-shasum -a 256 -c BetterTot-<version>.sha256
-```
-
-Open `BetterTot-<version>.pkg` for the standard Installer flow, or extract the
-ZIP and move `BetterTot.app` to `/Applications` manually. Both install the same
-verified application bundle.
-
-The bundled checksum detects transfer or storage corruption. Artifact
-authenticity depends on downloading it from the expected tagged workflow run;
-the ad-hoc signature does not establish a developer identity.
-
-Because the app is ad-hoc signed and the installer is unsigned, with neither
-artifact notarized, macOS may require an explicit local approval through
-Privacy & Security settings. Never disable Gatekeeper globally.
-
-To upgrade, quit BetterTot and replace the application in `/Applications`.
-Pads remain under `~/Library/Application Support/BetterTot/` and are not part
-of the application bundle.
+Both certificates end on 2028-01-24. Published files keep working after that, because
+their signatures are timestamped. New releases need new certificates. The keychain
+items of existing users belong to the Team ID, so new certificates do not affect them.
 
 ## Uninstall
 
@@ -170,11 +97,4 @@ separately delete:
 ~/Library/Preferences/org.bettertot.BetterTot.plist
 ```
 
-Deleting Application Support permanently removes pads, journals, and backups.
-
-## Future Public Distribution
-
-Developer ID signing, Apple notarization, clean-Mac Gatekeeper acceptance, and
-Homebrew publishing require a separate explicit release decision. Add those
-controls as a protected workflow rather than expanding the current ad-hoc tag
-job.
+Deleting Application Support permanently removes pads, journals, and local backups.

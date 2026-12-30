@@ -80,6 +80,17 @@ extension AssistantNote {
             You are a helpful assistant in a notes app. Be concise. \
             Write ONLY the answer, in plain sentences, with no introduction.
             """
+        /// For a request that needs no notes. Without the last part, the model made up a
+        /// time for "what time is the meeting?".
+        private static let chatInstructions = """
+            You are a friendly assistant in a notes app. Be concise. \
+            Write ONLY the answer, in plain sentences, with no introduction.
+
+            Answer greetings kindly and general questions from your own knowledge. \
+            You know NOTHING about the person's own life, such as their meetings, people, \
+            dates and things. For a question about those, say in one sentence that their \
+            notes do not mention it. NEVER guess it.
+            """
         // Do not put examples or a fixed "not found" sentence in here: the small model
         // copies them into answers that have nothing to do with them.
         private static let noteInstructions = """
@@ -158,6 +169,79 @@ extension AssistantNote {
         ]
         private static let sumWords = ["total", "add up", "sum of", "altogether"]
 
+        /// Sees only the request, never the notes, so it cannot mix them up.
+        private static let sortInstructions = """
+            Sort a request typed into a notes app.
+            smalltalk: a greeting, thanks, a reaction, a test, random letters, or a question \
+            about the assistant, like "who are you?".
+            knowledge: the answer is the same for everyone in the world, like a definition, \
+            a how-to, a recipe, a conversion or a calculation.
+            notes: everything else. It is about the person's own life, work, people, plans, \
+            ideas or text, or it asks to read or change a text.
+            """
+        private static let commonWords: Set<String> = [
+            "about", "and", "any", "are", "can", "did", "does", "for", "from", "get", "give",
+            "has", "have", "how", "into", "many", "much", "tell", "the", "was", "were", "what",
+            "when", "where", "which", "who", "why", "will", "with", "you", "your",
+        ]
+        private static let pointingWords: Set<String> = [
+            "it", "my", "note", "notes", "overview", "recap", "rewrite", "summarise", "summarize",
+            "that", "these", "this",
+        ]
+
+        private static func words(in text: String) -> [String] {
+            text.lowercased().replacingOccurrences(of: "’", with: "'")
+                .split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+                .map(String.init)
+        }
+
+        /// The words of the request that say what it is about.
+        private static func topics(of request: String) -> Set<String> {
+            Set(
+                words(in: request)
+                    .map { $0.hasSuffix("'s") ? String($0.dropLast(2)) : $0 }
+                    .filter { $0.count > 2 && !commonWords.contains($0) }
+            )
+        }
+
+        /// True when the request points at the notes, or at least half of its words are in them.
+        static func mentionsNotes(_ request: String, _ notes: [AssistantNote]) -> Bool {
+            if !pointingWords.isDisjoint(with: words(in: request)) { return true }
+            let topics = topics(of: request)
+            guard !topics.isEmpty else { return false }
+            let known = Set(notes.flatMap { words(in: $0.title + "\n" + $0.text) })
+            return topics.intersection(known).count * 2 >= topics.count
+        }
+
+        /// With notes in its prompt, the small model talks about them even after "hello".
+        /// A wrong "no" hides the person's own facts, so every doubt counts as yes.
+        private func needsNotes(_ request: String, _ notes: [AssistantNote]) async throws -> Bool {
+            // One note is the open note, the selected text or a web page: always about that.
+            guard notes.count > 1, !Self.wantsTaskList(request), !Self.wantsSum(request) else {
+                return true
+            }
+            // One word says too little to sort: it is in the notes, or it is not. "Who are
+            // you?" has no topic at all and is about the assistant.
+            let words = Self.words(in: request)
+            if words.count == 1 || (words.contains("you") && Self.topics(of: request).isEmpty) {
+                return Self.mentionsNotes(request, notes)
+            }
+            let session = LanguageModelSession(model: model, instructions: Self.sortInstructions)
+            let sorted = try? await session.respond(
+                to: "Request: \(request)",
+                schema: GenerationSchema(
+                    root: DynamicGenerationSchema(
+                        name: "Kind",
+                        anyOf: ["smalltalk", "knowledge", "notes"]
+                    ),
+                    dependencies: []
+                ),
+                options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 20)
+            ).content.value(String.self)
+            try Task.checkCancellation()
+            return sorted == nil || sorted == "notes" || Self.mentionsNotes(request, notes)
+        }
+
         static func wantsTaskList(_ request: String) -> Bool {
             taskWords.contains(where: request.localizedCaseInsensitiveContains)
         }
@@ -194,6 +278,21 @@ extension AssistantNote {
             AsyncThrowingStream { continuation in
                 let task = Task {
                     do {
+                        guard try await needsNotes(request, notes) else {
+                            let session = LanguageModelSession(
+                                model: model,
+                                instructions: Self.chatInstructions
+                            )
+                            let reply = session.streamResponse(
+                                to: request,
+                                options: Self.replyLimit
+                            )
+                            for try await snapshot in reply {
+                                continuation.yield(.text(snapshot.content))
+                            }
+                            continuation.finish()
+                            return
+                        }
                         do {
                             try await respond(to: request, notes: notes, continuation)
                         } catch where Self.isTooLong(error) {
@@ -276,11 +375,14 @@ extension AssistantNote {
             return facts.isEmpty ? [AssistantNote(title: "Notes", text: "(nothing found)")] : facts
         }
 
-        private static func prompt(_ request: String, _ notes: [AssistantNote]) -> String {
+        /// The model often stalls until its limit when it copies a straight double quote
+        /// into its structured reply, and then there is no answer. So it never sees one.
+        static func prompt(_ request: String, _ notes: [AssistantNote]) -> String {
             let text = notes
-                .map { "<note title=\"\($0.title)\">\n\($0.text)\n</note>" }
+                .map { "<note title='\($0.title)'>\n\($0.text)\n</note>" }
                 .joined(separator: "\n\n")
             return "\(text)\n\nThe person's request: \(request)"
+                .replacingOccurrences(of: "\"", with: "”")
         }
 
         private static func isTooLong(_ error: Error) -> Bool {

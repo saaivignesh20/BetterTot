@@ -5,7 +5,10 @@ import SwiftUI
 /// any app. Return asks, Command-Return saves to a note, and a link is read first.
 @MainActor
 final class QuickBarController: NSObject, NSWindowDelegate {
-    private static let size = NSSize(width: 640, height: 480)
+    /// Clear space around the bar. The shadow reaches about twice its radius plus its
+    /// offset, and the window cuts off whatever does not fit.
+    private static let margin: CGFloat = 48
+    private static let size = NSSize(width: 592 + 2 * margin, height: 432 + 2 * margin)
 
     let panel: ScratchpadPanel
     private(set) var model: CommandBarModel?
@@ -49,7 +52,7 @@ final class QuickBarController: NSObject, NSWindowDelegate {
         panel.contentView = NSHostingView(rootView:
             CommandBar(model: model, isLarge: true)
                 .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
-                .padding(24)
+                .padding(Self.margin)
                 .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         )
         let mouse = NSEvent.mouseLocation
@@ -57,7 +60,7 @@ final class QuickBarController: NSObject, NSWindowDelegate {
         if let area = screen?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(
                 x: area.midX - Self.size.width / 2,
-                y: area.maxY - area.height * 0.2
+                y: area.maxY - area.height * 0.2 + Self.margin - 24
             ))
         }
         panel.contentView?.layoutSubtreeIfNeeded()

@@ -73,6 +73,9 @@ Run `scripts/test.sh` before this checklist. Test an app bundle built with
 - [ ] Command-Return adds the text to the note shown in the bar. Tab chooses the note.
 - [ ] A saved link gets its title and a short summary. Offline, the link alone is saved.
 - [ ] A link with a question gives an answer from that page.
+- [ ] "hello world" gets a short greeting that does not mention the notes.
+- [ ] "what time is the meeting?" without a meeting in the notes gives no made-up time.
+- [ ] The shadow fades out on all sides over a white window, with no straight edge.
 - [ ] Click another window with text in the bar, then reopen it. The text is still there.
 - [ ] With locked notes, the shortcut shows the unlock window.
 

@@ -288,6 +288,12 @@ Panel behavior:
   must come from the notes. Ideas, advice, messages and general questions may use the
   model's own knowledge.
 - For a total, the model writes only the calculation and `Arithmetic` works it out.
+- With more than one note, the model first sorts the request without seeing the notes.
+  Small talk and general knowledge get an answer without them, unless the request points
+  at the notes or at least half of its words are in them. The model must not guess
+  personal facts that it has not seen.
+- The prompt never has a straight double quote. The model can stall when it copies one
+  into its structured reply, and the answer is then empty.
 - Replies are limited to 1,000 tokens, because the model can repeat itself.
 - The model reads about 4,096 tokens. Longer notes are read part by part, each in its
   own session, and the found facts go into one final request.

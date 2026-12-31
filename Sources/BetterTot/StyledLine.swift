@@ -128,8 +128,10 @@ struct StyledLine {
             .characters(of: text, in: NSRange(location: 0, length: text.length))
             .filter { $0.syntax != .style }
         return shown.count == characters.count && zip(shown, characters).allSatisfy {
+            // The `# ` of a title hides once the title has text.
             $0.value == $1.value
-                && ($0.syntax == nil) == ($1.syntax == nil)
+                && ($0.syntax == .heading || $1.syntax == .heading
+                    || ($0.syntax == nil) == ($1.syntax == nil))
                 && ($1.isWhitespace || $1.syntax != nil
                     || $0.traits.intersection(.emphasis) == $1.traits.intersection(.emphasis))
         }

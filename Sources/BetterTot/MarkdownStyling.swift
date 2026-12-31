@@ -18,6 +18,22 @@ enum MarkdownInlineStyle: CaseIterable, Hashable {
     var markers: (opening: String, closing: String) {
         markerPairs[0]
     }
+
+    var trait: InlineTraits {
+        switch self {
+        case .bold: .bold
+        case .italic: .italic
+        case .underline: .underline
+        case .strikethrough: .strikethrough
+        }
+    }
+}
+
+enum HiddenSyntaxKind: Int {
+    case style
+    case heading
+    /// Link syntax, code backticks and backslash escapes.
+    case other
 }
 
 /// Live styling for the small Markdown subset BetterTot supports: ATX headings,
@@ -29,6 +45,10 @@ enum MarkdownStyling {
     static let hiddenSyntaxAttribute = NSAttributedString.Key(
         "BetterTotHiddenMarkdownSyntax"
     )
+    /// The `HiddenSyntaxKind` of hidden characters.
+    static let hiddenSyntaxKindAttribute = NSAttributedString.Key("BetterTotHiddenSyntaxKind")
+    /// The `InlineTraits` of a character, as their raw value.
+    static let inlineStylesAttribute = NSAttributedString.Key("BetterTotInlineStyles")
     /// Marks inline code; `MarkdownLayoutManager` draws its background.
     static let inlineCodeAttribute = NSAttributedString.Key("BetterTotInlineCode")
 
@@ -157,7 +177,7 @@ final class MarkdownLayoutManager: NSLayoutManager {
     }
 }
 
-private struct InlineTraits: OptionSet {
+struct InlineTraits: OptionSet {
     let rawValue: UInt8
 
     static let bold = InlineTraits(rawValue: 1 << 0)
@@ -166,6 +186,7 @@ private struct InlineTraits: OptionSet {
     static let strikethrough = InlineTraits(rawValue: 1 << 3)
     static let code = InlineTraits(rawValue: 1 << 4)
     static let link = InlineTraits(rawValue: 1 << 5)
+    static let emphasis: InlineTraits = [.bold, .italic, .underline, .strikethrough]
 }
 
 private struct DelimiterRun {
@@ -184,7 +205,7 @@ private enum LineKind {
     case code
 }
 
-private final class MarkdownRenderer {
+final class MarkdownRenderer {
     private static let backslash: unichar = 0x5C
     private static let backtick: unichar = 0x60
     private static let asterisk: unichar = 0x2A
@@ -215,7 +236,7 @@ private final class MarkdownRenderer {
     private let string: NSString
     private let baseFont: NSFont
     private let tintColor: NSColor
-    private var hidden: [NSRange] = []
+    private var hidden: [(range: NSRange, kind: HiddenSyntaxKind)] = []
     private var fonts: [String: NSFont] = [:]
 
     init(text: NSMutableAttributedString, baseFont: NSFont, tintColor: NSColor) {
@@ -236,6 +257,8 @@ private final class MarkdownRenderer {
             .strikethroughStyle,
             .link,
             MarkdownStyling.hiddenSyntaxAttribute,
+            MarkdownStyling.hiddenSyntaxKindAttribute,
+            MarkdownStyling.inlineStylesAttribute,
             MarkdownStyling.inlineCodeAttribute,
         ] {
             text.removeAttribute(attribute, range: range)
@@ -263,11 +286,12 @@ private final class MarkdownRenderer {
                 styleLine(line)
             }
         }
-        for range in hidden {
+        for (range, kind) in hidden {
             text.addAttributes([
                 .font: Self.hiddenFont,
                 .foregroundColor: NSColor.clear,
                 MarkdownStyling.hiddenSyntaxAttribute: true,
+                MarkdownStyling.hiddenSyntaxKindAttribute: kind.rawValue,
             ], range: range)
             text.removeAttribute(.underlineStyle, range: range)
             text.removeAttribute(.strikethroughStyle, range: range)
@@ -406,7 +430,7 @@ private final class MarkdownRenderer {
                 italic: false,
                 size: round(baseFont.pointSize * Self.headingScales[heading.level - 1])
             )
-            hidden.append(NSRange(location: line.location, length: heading.length))
+            hidden.append((NSRange(location: line.location, length: heading.length), .heading))
             inline = NSRange(
                 location: line.location + heading.length,
                 length: line.length - heading.length
@@ -464,7 +488,7 @@ private final class MarkdownRenderer {
             if value == Self.backslash,
                index + 1 < end,
                Self.isEscapable(character(at: index + 1)) {
-                hidden.append(NSRange(location: index, length: 1))
+                hidden.append((NSRange(location: index, length: 1), .other))
                 mark(NSRange(location: index, length: 2))
                 index += 2
                 continue
@@ -483,8 +507,8 @@ private final class MarkdownRenderer {
                 let codeRange = NSRange(location: index, length: closing + count - index)
                 mark(codeRange)
                 add(.code, to: NSRange(location: index + count, length: closing - index - count))
-                hidden.append(NSRange(location: index, length: count))
-                hidden.append(NSRange(location: closing, length: count))
+                hidden.append((NSRange(location: index, length: count), .other))
+                hidden.append((NSRange(location: closing, length: count), .other))
                 index = NSMaxRange(codeRange)
                 continue
             }
@@ -510,8 +534,8 @@ private final class MarkdownRenderer {
                 containers[position - start] = links.count + 1
             }
             links.append((label, url))
-            hidden.append(opening)
-            hidden.append(tail)
+            hidden.append((opening, .other))
+            hidden.append((tail, .other))
         }
 
         for match in Self.bareURL.matches(in: source, range: range) {
@@ -535,8 +559,8 @@ private final class MarkdownRenderer {
             mark(opening)
             mark(closing)
             add(.underline, to: match.range(at: 1))
-            hidden.append(opening)
-            hidden.append(closing)
+            hidden.append((opening, .style))
+            hidden.append((closing, .style))
         }
 
         var delimiters: [DelimiterRun] = []
@@ -572,8 +596,10 @@ private final class MarkdownRenderer {
                 canOpen = leftFlanking && (!rightFlanking || Self.isPunctuation(before))
                 canClose = rightFlanking && (!leftFlanking || Self.isPunctuation(after))
             } else {
-                canOpen = leftFlanking
-                canClose = rightFlanking
+                // CommonMark also looks at punctuation here, which would show the markers
+                // of `**Note:**text`.
+                canOpen = !Self.isWhitespace(after)
+                canClose = !Self.isWhitespace(before)
             }
             guard canOpen || canClose else { continue }
             delimiters.append(DelimiterRun(
@@ -611,8 +637,8 @@ private final class MarkdownRenderer {
                 location: NSMaxRange(openingMarker),
                 length: closingMarker.location - NSMaxRange(openingMarker)
             ))
-            hidden.append(openingMarker)
-            hidden.append(closingMarker)
+            hidden.append((openingMarker, .style))
+            hidden.append((closingMarker, .style))
             delimiters[openerIndex].count -= used
             delimiters[closerIndex].count -= used
             delimiters[closerIndex].start += used
@@ -664,7 +690,9 @@ private final class MarkdownRenderer {
     }
 
     private func apply(_ traits: InlineTraits, to range: NSRange, lineFont: NSFont) {
-        var attributes: [NSAttributedString.Key: Any] = [:]
+        var attributes: [NSAttributedString.Key: Any] = [
+            MarkdownStyling.inlineStylesAttribute: traits.rawValue,
+        ]
         if traits.contains(.code) {
             attributes[.font] = codeFont(for: lineFont, bold: traits.contains(.bold))
             attributes[MarkdownStyling.inlineCodeAttribute] = true
@@ -786,7 +814,7 @@ private final class MarkdownRenderer {
         value == space || value == tab
     }
 
-    private static func isWhitespace(_ value: unichar) -> Bool {
+    static func isWhitespace(_ value: unichar) -> Bool {
         switch value {
         case 0x09, 0x0A, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A,
              0x2028, 0x2029, 0x202F, 0x205F, 0x3000, objectReplacement:

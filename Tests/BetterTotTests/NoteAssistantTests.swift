@@ -55,6 +55,14 @@ final class NoteAssistantTests: XCTestCase {
             )
             XCTAssertFalse(prompt.contains("\""))
             XCTAssertTrue(prompt.contains("Maya said ”hi”"))
+
+            let straight = [AssistantNote(title: "Note", text: "Maya said \"hi\"")]
+            XCTAssertEqual(
+                AppleNoteAssistant.restoringQuotes(in: "She said ”hi”", "?", straight),
+                "She said \"hi\""
+            )
+            let curly = [AssistantNote(title: "Note", text: "\"a\" and “b”")]
+            XCTAssertEqual(AppleNoteAssistant.restoringQuotes(in: "“b”", "?", curly), "“b”")
         #endif
     }
 

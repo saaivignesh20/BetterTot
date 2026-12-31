@@ -344,7 +344,7 @@ extension AssistantNote {
             )
             for try await snapshot in reply {
                 if let answer = try? snapshot.content.value(String.self, forProperty: "answer") {
-                    continuation.yield(.text(answer))
+                    continuation.yield(.text(Self.restoringQuotes(in: answer, request, notes)))
                 }
             }
         }
@@ -383,6 +383,18 @@ extension AssistantNote {
                 .joined(separator: "\n\n")
             return "\(text)\n\nThe person's request: \(request)"
                 .replacingOccurrences(of: "\"", with: "”")
+        }
+
+        /// Undoes the quote change of `prompt`, so copied text keeps its own quotes.
+        static func restoringQuotes(
+            in answer: String,
+            _ request: String,
+            _ notes: [AssistantNote]
+        ) -> String {
+            let sources = notes.map(\.text) + [request]
+            guard sources.contains(where: { $0.contains("\"") }),
+                  !sources.contains(where: { $0.contains("”") }) else { return answer }
+            return answer.replacingOccurrences(of: "”", with: "\"")
         }
 
         private static func isTooLong(_ error: Error) -> Bool {

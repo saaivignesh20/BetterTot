@@ -470,6 +470,79 @@ final class CheckboxInteractionTests: XCTestCase {
         XCTAssertEqual(checkboxTextView.sourceText, "~~done~~")
     }
 
+    private func edit(_ source: String, _ selection: NSRange? = nil, _ change: () -> Void) -> String {
+        controller.applyToCurrentPad(source, replacing: true)
+        checkboxTextView.setSelectedRange(selection ?? NSRange(
+            location: checkboxTextView.attributedString().length,
+            length: 0
+        ))
+        change()
+        return checkboxTextView.sourceText
+    }
+
+    func testDeletingStyledTextLeavesNoMarkers() {
+        let view = checkboxTextView
+        func delete(_ count: Int) { for _ in 0..<count { view.deleteBackward(nil) } }
+
+        XCTAssertEqual(edit("a **b**") { delete(1) }, "a ")
+        XCTAssertEqual(edit("**bold**") { delete(1) }, "**bol**")
+        XCTAssertEqual(edit("**foo b**") { delete(1) }, "**foo** ")
+        XCTAssertEqual(edit("<u>a</u> ~~b~~") { delete(3) }, "")
+        XCTAssertEqual(edit("**bold** x", NSRange(location: 4, length: 6)) { delete(1) }, "**bo**")
+        XCTAssertEqual(edit("a **bold** x", NSRange(location: 4, length: 4)) { delete(1) }, "a  x")
+        XCTAssertEqual(edit("**a**\n**b**", NSRange(location: 8, length: 0)) { delete(1) }, "**ab**")
+        XCTAssertEqual(edit("[a](https://a.com)") { delete(1) }, "")
+        XCTAssertEqual(edit("a `b`") { delete(1) }, "a ")
+        XCTAssertEqual(edit("# Title", NSRange(location: 2, length: 0)) { delete(1) }, "Title")
+        XCTAssertEqual(edit("- [ ] **ab**") { delete(2) }, "- [ ] ")
+    }
+
+    func testStyleStaysOnAfterDeletingAndTypingAgain() {
+        XCTAssertEqual(edit("") {
+            XCTAssertTrue(checkboxTextView.toggleInlineStyle(.bold))
+            type("a")
+            checkboxTextView.deleteBackward(nil)
+            XCTAssertEqual(checkboxTextView.sourceText, "")
+            type("foo b")
+            checkboxTextView.deleteBackward(nil)
+            type("bar")
+        }, "**foo bar**")
+    }
+
+    func testReturnInsideStyledTextKeepsBothLinesStyled() {
+        XCTAssertEqual(edit("**oneTwo**", NSRange(location: 5, length: 0)) { type("\n") }, "**one**\n**Two**")
+        XCTAssertEqual(edit("* **oneTwo**", NSRange(location: 7, length: 0)) {
+            XCTAssertTrue(controller.textView(
+                checkboxTextView,
+                doCommandBy: #selector(NSResponder.insertNewline(_:))
+            ))
+            type("x")
+        }, "* **one**\n* x**Two**")
+    }
+
+    func testStylingPartOfStyledTextLeavesNoMarkers() {
+        func toggle() { XCTAssertTrue(checkboxTextView.toggleInlineStyle(.bold)) }
+        XCTAssertEqual(edit("**foo bar**", NSRange(location: 2, length: 3), toggle), "foo **bar**")
+        XCTAssertEqual(edit("**foo** bar", NSRange(location: 4, length: 7), toggle), "**foo bar**")
+        XCTAssertEqual(edit("word here", NSRange(location: 0, length: 5), toggle), "**word** here")
+    }
+
+    func testTextNextToStyledTextLeavesNoMarkers() {
+        XCTAssertEqual(edit("__bold__") { type("x") }, "**bold**x")
+        XCTAssertEqual(edit("*x* y", NSRange(location: 0, length: 0)) { type(" ") }, " *x* y")
+        // Markers that someone types by hand stay as they are.
+        XCTAssertEqual(edit("**bold*") { type("*") }, "**bold**")
+    }
+
+    func testUndoRestoresTextBeforeMarkersWereRemoved() {
+        XCTAssertEqual(edit("a **b**") {
+            let undoManager = controller.undoManager(for: controller.textView)
+            undoManager?.removeAllActions()
+            checkboxTextView.deleteBackward(nil)
+            undoManager?.undo()
+        }, "a **b**")
+    }
+
     func testReturnAtEndOfStyledLineKeepsMarkersOnTheirLine() {
         controller.applyToCurrentPad("**bold**", replacing: true)
         checkboxTextView.setSelectedRange(NSRange(location: 6, length: 0))

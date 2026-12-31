@@ -54,6 +54,10 @@ final class MarkdownStylingTests: XCTestCase {
         XCTAssertFalse(traits(of: "bold", in: text).contains(.italic))
     }
 
+    func testMarkersNextToPunctuationStayHidden() {
+        XCTAssertEqual(visible(render("**Note:**text and foo**(bar)**")), "Note:text and foo(bar)")
+    }
+
     func testCodeSpansProtectTheirContents() {
         let text = render("use `**kwargs` and ``a ` b`` then **real**")
 

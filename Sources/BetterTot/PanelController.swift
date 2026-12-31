@@ -1313,11 +1313,11 @@ final class PanelController: NSObject, NSTextViewDelegate, NSWindowDelegate,
             return true
         }
         textView.textStorage?.replaceCharacters(in: changeRange, with: attributedReplacement)
-        textView.didChangeText()
         textView.setSelectedRange(NSRange(
             location: changeRange.location + attributedReplacement.length,
             length: 0
         ))
+        textView.didChangeText()
         return true
     }
 

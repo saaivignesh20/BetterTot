@@ -29,6 +29,43 @@ final class NoteAssistantTests: XCTestCase {
         #endif
     }
 
+    @available(macOS 26.0, *)
+    func testRequestsAboutTheNotesAreRecognized() {
+        #if canImport(FoundationModels)
+            let notes = [
+                AssistantNote(title: "Contacts", text: "Sam plumber 98400 11223"),
+                AssistantNote(title: "Work", text: "- [ ] Ask Ravi for the logo"),
+            ]
+            for request in ["who is Ravi?", "contacts", "SAM’S number", "Summarize", "fix this"] {
+                XCTAssertTrue(AppleNoteAssistant.mentionsNotes(request, notes), request)
+            }
+            for request in ["hello world", "hi", "", "???", "that's ok", "what's the capital of France?"] {
+                XCTAssertFalse(AppleNoteAssistant.mentionsNotes(request, notes), request)
+            }
+        #endif
+    }
+
+    /// A straight double quote in the prompt makes the model stall without an answer.
+    @available(macOS 26.0, *)
+    func testThePromptHasNoStraightDoubleQuotes() {
+        #if canImport(FoundationModels)
+            let prompt = AppleNoteAssistant.prompt(
+                "who said \"hi\"?",
+                [AssistantNote(title: "My \"best\" ideas", text: "Maya said \"hi\"")]
+            )
+            XCTAssertFalse(prompt.contains("\""))
+            XCTAssertTrue(prompt.contains("Maya said ”hi”"))
+
+            let straight = [AssistantNote(title: "Note", text: "Maya said \"hi\"")]
+            XCTAssertEqual(
+                AppleNoteAssistant.restoringQuotes(in: "She said ”hi”", "?", straight),
+                "She said \"hi\""
+            )
+            let curly = [AssistantNote(title: "Note", text: "\"a\" and “b”")]
+            XCTAssertEqual(AppleNoteAssistant.restoringQuotes(in: "“b”", "?", curly), "“b”")
+        #endif
+    }
+
     /// Runs on Macs without Apple Intelligence, such as CI runners.
     func testAskingWithoutTheModelFailsWithAReason() async throws {
         guard let assistant = NoteAssistants.onDevice() else {

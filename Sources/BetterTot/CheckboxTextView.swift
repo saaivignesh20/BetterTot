@@ -289,6 +289,10 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
     /// moves the markers behind it. Only valid while the caret stays at `caret`.
     private var spaceAfterStyle: (closing: NSRange, caret: Int)?
     private var isTyping = false
+    /// The new text of the edit in progress, or nil when the app wrote its markers.
+    private var lastChange: (range: NSRange, replacesText: Bool)?
+    /// Where a repair put the caret. AppKit can still move it after `didChangeText`.
+    private var repairedCaret: Int?
 
     static func makeScrollable() -> (scrollView: NSScrollView, textView: CheckboxTextView) {
         let textView = CheckboxTextView(frame: .zero)
@@ -410,6 +414,7 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
         typingAttributes[.foregroundColor] = NSColor.labelColor
         typingAttributes[.paragraphStyle] = Self.paragraphStyle(for: baseFont)
         pendingInlineStyles.removeAll()
+        spaceAfterStyle = nil
         window?.invalidateCursorRects(for: self)
         return projection
     }
@@ -554,18 +559,32 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
     }
 
     override func didChangeText() {
-        if let textStorage, let edit = unstyledEdit {
-            unstyledEdit = nil
-            codeBlocks = MarkdownStyling.update(
-                textStorage,
-                after: edit,
-                previousCodeBlocks: codeBlocks,
-                baseFont: editorBaseFont,
-                tintColor: checkboxTintColor
-            )
+        let change = lastChange
+        lastChange = nil
+        pendingInlineStyles.removeAll()
+        spaceAfterStyle = nil
+        if let change, !hasMarkedText(),
+           undoManager?.isUndoing != true, undoManager?.isRedoing != true {
+            let lines = editedLines(change.range, replacesText: change.replacesText)
+            restyleEditedText()
+            if !lines.isEmpty { repairStyles(after: change.range, lines: lines) }
+        } else {
+            restyleEditedText()
         }
         super.didChangeText()
         window?.invalidateCursorRects(for: self)
+    }
+
+    private func restyleEditedText() {
+        guard let textStorage, let edit = unstyledEdit else { return }
+        unstyledEdit = nil
+        codeBlocks = MarkdownStyling.update(
+            textStorage,
+            after: edit,
+            previousCodeBlocks: codeBlocks,
+            baseFont: editorBaseFont,
+            tintColor: checkboxTintColor
+        )
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -610,12 +629,12 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
         guard selection.location != NSNotFound, selection.length > 0 else { return }
         setSelectedRange(selection)
         copy(sender)
-        replaceCharacters(in: selection, withSourceText: "")
+        replaceCharacters(in: selection, withSourceText: "", repairsStyles: true)
     }
 
     override func paste(_ sender: Any?) {
         guard let pasted = NSPasteboard.general.string(forType: .string) else { return }
-        replaceCharacters(in: selectedRange(), withSourceText: pasted)
+        replaceCharacters(in: selectedRange(), withSourceText: pasted, repairsStyles: true)
     }
 
     @discardableResult
@@ -627,9 +646,8 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
             return false
         }
 
-        let markers = style.markers
         if selection.length == 0 {
-            if let space = spaceAfterStyle, space.caret == selection.location,
+            if let space = spaceAfterStyle(endingAt: selection.location),
                style.markerPairs.contains(where: {
                    (attributedString().string as NSString)
                        .substring(with: space.closing).hasPrefix($0.closing)
@@ -655,50 +673,358 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
             return true
         }
 
-        let selectedText = attributedString().attributedSubstring(from: selection).string
-        if let lastCharacter = selectedText.last, lastCharacter.isNewline {
-            selection.length -= (String(lastCharacter) as NSString).length
+        let string = attributedString().string as NSString
+        while selection.length > 0,
+              MarkdownRenderer.isWhitespace(string.character(at: NSMaxRange(selection) - 1)) {
+            selection.length -= 1
+        }
+        while selection.length > 0,
+              MarkdownRenderer.isWhitespace(string.character(at: selection.location)),
+              string.character(at: selection.location) != 0xFFFC {
+            selection.location += 1
+            selection.length -= 1
         }
         guard selection.length > 0 else { return false }
-
-        let selectedAttributed = attributedString().attributedSubstring(from: selection)
-        let selectedSource = Self.serialize(selectedAttributed).source
-        guard !selectedAttributed.containsCheckboxAttachment,
-              !selectedSource.contains(where: \.isNewline) else {
+        let line = lineContentRange(at: selection.location)
+        guard NSMaxRange(selection) <= NSMaxRange(line),
+              !attributedString().attributedSubstring(from: selection).containsCheckboxAttachment,
+              !codeBlocks.contains(where: { NSIntersectionRange($0, line).length > 0 }) else {
             return false
         }
 
-        let expandedRange = sourceSafeRange(forVisibleSelection: selection)
-        let expandedSource = Self.serialize(
-            attributedString().attributedSubstring(from: expandedRange)
-        ).source
-        if let wrappedMarkers = style.markerPairs.first(where: { pair in
-            Self.source(expandedSource, isWrappedIn: pair, for: style)
-        }) {
-            let openingLength = (wrappedMarkers.opening as NSString).length
-            let closingLength = (wrappedMarkers.closing as NSString).length
-            let source = expandedSource as NSString
-            let content = source.substring(with: NSRange(
-                location: openingLength,
-                length: source.length - openingLength - closingLength
-            ))
-            replaceCharacters(in: expandedRange, withSourceText: content)
-            setSelectedRange(NSRange(
-                location: expandedRange.location,
-                length: (content as NSString).length
-            ))
-        } else {
-            let openingLength = (markers.opening as NSString).length
-            replaceCharacters(
-                in: selection,
-                withSourceText: markers.opening + selectedSource + markers.closing
+        // Rewrite the line, so styles that overlap the selection stay correct.
+        let styled = sourceSafeRange(forVisibleSelection: selection)
+        var characters = StyledCharacter.characters(of: attributedString(), in: line)
+            .filter { $0.syntax != .style }
+        let selected = characters.indices.filter {
+            NSLocationInRange(characters[$0].location, styled) && characters[$0].syntax != .heading
+        }
+        guard let first = selected.first, let last = selected.last else { return false }
+        let removes = selected.allSatisfy {
+            characters[$0].isWhitespace || characters[$0].syntax != nil
+                || characters[$0].traits.contains(style.trait)
+        }
+        for index in selected {
+            if removes {
+                characters[index].traits.remove(style.trait)
+            } else {
+                characters[index].traits.insert(style.trait)
+            }
+        }
+        let rewritten = StyledLine.writing(characters)
+        replaceLine(line, with: rewritten.source)
+        didChangeText()
+        select(NSRange(
+            location: line.location + rewritten.starts[first],
+            length: rewritten.ends[last] - rewritten.starts[first]
+        ))
+        return true
+    }
+
+    // MARK: - Hidden markers
+
+    /// Remembers what an edit replaces, so `didChangeText` can repair the styles.
+    override func shouldChangeText(
+        in affectedCharRange: NSRange,
+        replacementString: String?
+    ) -> Bool {
+        guard super.shouldChangeText(
+            in: affectedCharRange,
+            replacementString: replacementString
+        ) else { return false }
+        lastChange = replacementString.map {
+            (
+                NSRange(location: affectedCharRange.location, length: ($0 as NSString).length),
+                affectedCharRange.length > 0
             )
-            setSelectedRange(NSRange(
-                location: selection.location + openingLength,
-                length: (selectedSource as NSString).length
-            ))
         }
         return true
+    }
+
+    /// Edits only see the plain text, so they can remove one marker of a pair, or leave
+    /// a pair around nothing. The other marker would then show up as `**`. This writes
+    /// the markers of the edited lines again when that happened.
+    private func repairStyles(after change: NSRange, lines: [[StyledCharacter]]) {
+        var caret = NSMaxRange(change)
+        var space: (closing: NSRange, caret: Int)?
+        var isRepaired = false
+        for line in lines.reversed() {
+            guard let start = line.first?.location else { continue }
+            let range = NSRange(location: start, length: line.count)
+            guard !codeBlocks.contains(where: { NSIntersectionRange($0, range).length > 0 }) else {
+                continue
+            }
+            let now = StyledCharacter.characters(of: attributedString(), in: range)
+            func isExposed(_ index: Int) -> Bool {
+                switch line[index].syntax {
+                case nil: false
+                case .heading: now[index].syntax == nil && index > 0 && line[0].syntax != .heading
+                default: now[index].syntax == nil
+                }
+            }
+            guard line.indices.contains(where: isExposed) else { continue }
+            let kept = line.indices
+                .filter { line[$0].syntax != .style && !isExposed($0) }
+                .map { line[$0] }
+            let rewritten = StyledLine.writing(kept)
+            replaceLine(range, with: rewritten.source)
+            isRepaired = true
+
+            let lengthDelta = (rewritten.source as NSString).length - range.length
+            if caret > NSMaxRange(range) {
+                caret += lengthDelta
+                continue
+            }
+            guard caret >= start else { continue }
+            guard let previous = kept.lastIndex(where: { $0.location < caret }) else {
+                caret = start
+                continue
+            }
+            let isOutside = line[caret - 1 - start].syntax == .style
+            caret = start + (isOutside ? rewritten.closingEnds : rewritten.ends)[previous]
+            if kept[previous].isWhitespace,
+               let word = kept[...previous].lastIndex(where: { !$0.isWhitespace }),
+               !kept[previous].traits.intersection(kept[word].traits)
+                .intersection(.emphasis).isEmpty,
+               rewritten.closingEnds[word] > rewritten.ends[word] {
+                space = (
+                    NSRange(
+                        location: start + rewritten.ends[word],
+                        length: rewritten.closingEnds[word] - rewritten.ends[word]
+                    ),
+                    caret
+                )
+            }
+        }
+        guard isRepaired else { return }
+        select(NSRange(location: caret, length: 0))
+        repairedCaret = caret
+        spaceAfterStyle = space
+    }
+
+    /// The edited lines before they are styled again. New text takes the style around it.
+    private func editedLines(_ change: NSRange, replacesText: Bool) -> [[StyledCharacter]] {
+        let text = attributedString()
+        let string = text.string as NSString
+        guard NSMaxRange(change) <= string.length else { return [] }
+        let inserted = string.substring(with: change)
+        // Someone who types a marker by hand is not done yet.
+        if !replacesText, inserted.count == 1, "*_~`".contains(inserted) { return [] }
+        let isPlain = !inserted.contains(where: \.isNewline)
+
+        var lines: [[StyledCharacter]] = []
+        var location = change.location
+        while true {
+            let range = lineContentRange(at: location)
+            var line = StyledCharacter.characters(of: text, in: range)
+            let first = max(0, change.location - range.location)
+            let last = min(line.count, NSMaxRange(change) - range.location)
+            if first < last {
+                let left = first > 0 ? line[first - 1] : nil
+                let right = last < line.count ? line[last] : nil
+                let neighbour = left?.syntax == .style ? right : left
+                let traits = isPlain && neighbour?.syntax != .style ? neighbour?.traits ?? [] : []
+                for index in first..<last {
+                    line[index] = StyledCharacter(
+                        value: line[index].value,
+                        location: line[index].location,
+                        traits: traits,
+                        syntax: nil
+                    )
+                }
+            }
+            if line.contains(where: { $0.syntax != nil }) { lines.append(line) }
+            let next = NSMaxRange(string.lineRange(for: range))
+            guard next > NSMaxRange(range), next <= NSMaxRange(change) else { return lines }
+            location = next
+        }
+    }
+
+    private func lineContentRange(at location: Int) -> NSRange {
+        var start = 0
+        var contentsEnd = 0
+        (attributedString().string as NSString).getLineStart(
+            &start,
+            end: nil,
+            contentsEnd: &contentsEnd,
+            for: NSRange(location: location, length: 0)
+        )
+        return NSRange(location: start, length: contentsEnd - start)
+    }
+
+    /// Replaces only the part of the line that differs, which keeps its checkbox.
+    private func replaceLine(_ range: NSRange, with source: String) {
+        guard let textStorage else { return }
+        let old = Array(textStorage.mutableString.substring(with: range).utf16)
+        let new = Array(source.utf16)
+        var prefix = 0
+        while prefix < min(old.count, new.count), old[prefix] == new[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < min(old.count, new.count) - prefix,
+              old[old.count - 1 - suffix] == new[new.count - 1 - suffix] { suffix += 1 }
+        let changed = NSRange(
+            location: range.location + prefix,
+            length: old.count - prefix - suffix
+        )
+        let replacement = String(
+            utf16CodeUnits: Array(new[prefix..<(new.count - suffix)]),
+            count: new.count - prefix - suffix
+        )
+        guard shouldChangeText(in: changed, replacementString: replacement) else { return }
+        lastChange = nil
+        textStorage.replaceCharacters(in: changed, with: replacement)
+        restyleEditedText()
+    }
+
+    /// Selects a place next to hidden markers without skipping them.
+    private func select(_ range: NSRange) {
+        let wasTyping = isTyping
+        isTyping = true
+        setSelectedRange(range)
+        isTyping = wasTyping
+    }
+
+    private func spaceAfterStyle(endingAt caret: Int) -> (closing: NSRange, caret: Int)? {
+        guard let space = spaceAfterStyle, space.caret == caret,
+              caret <= attributedString().length else { return nil }
+        let start = NSMaxRange(space.closing)
+        guard start < caret, StyledCharacter.characters(
+            of: attributedString(),
+            in: NSRange(location: start, length: caret - start)
+        ).allSatisfy({ $0.isWhitespace && $0.syntax == nil }) else { return nil }
+        return space
+    }
+
+    /// Runs an AppKit edit and keeps the caret where a repair put it. Returns whether
+    /// there was a repair.
+    @discardableResult
+    private func keepingRepairedCaret(_ edit: () -> Void) -> Bool {
+        repairedCaret = nil
+        edit()
+        guard let caret = repairedCaret else { return false }
+        repairedCaret = nil
+        select(NSRange(location: caret, length: 0))
+        return true
+    }
+
+    override func doCommand(by selector: Selector) {
+        keepingRepairedCaret { super.doCommand(by: selector) }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let start = selectedRange()
+        let space = spaceAfterStyle(endingAt: start.location)
+        guard start.length == 0, !hasMarkedText() else { 
+            keepingRepairedCaret { super.deleteBackward(sender) }
+            return
+        }
+        spaceAfterStyle = nil
+        if let space {
+            // The person is still typing styled text, so step back into it.
+            guard !keepingRepairedCaret({ super.deleteBackward(sender) }) else { return }
+            let caret = selectedRange().location
+            if caret == NSMaxRange(space.closing) {
+                select(NSRange(location: space.closing.location, length: 0))
+            } else {
+                spaceAfterStyle = (space.closing, caret)
+            }
+            return
+        }
+
+        let line = lineContentRange(at: start.location)
+        let characters = StyledCharacter.characters(of: attributedString(), in: line)
+        var caret = start.location - line.location
+        while caret > 0, let syntax = characters[caret - 1].syntax, syntax != .heading {
+            caret -= 1
+        }
+        let isEmptyHeading = caret > 1 && caret == characters.count
+            && characters[caret - 1].isWhitespace
+            && characters[..<(caret - 1)].allSatisfy { $0.value == 0x23 }
+        if isEmptyHeading || (caret > 0 && characters[caret - 1].syntax == .heading) {
+            replaceCharacters(
+                in: NSRange(location: line.location, length: caret),
+                withSourceText: ""
+            )
+            return
+        }
+        if line.location + caret != start.location {
+            select(NSRange(location: line.location + caret, length: 0))
+        }
+        let removed = caret > 0 ? characters[caret - 1].traits.intersection(.emphasis) : []
+        keepingRepairedCaret { super.deleteBackward(sender) }
+
+        // Without the last styled letter there is no marker left to type into.
+        let location = selectedRange().location
+        guard !removed.isEmpty, spaceAfterStyle == nil else { return }
+        let missing = removed.subtracting(traitsForTyping(at: location))
+        pendingInlineStyles = MarkdownInlineStyle.allCases.filter { missing.contains($0.trait) }
+        pendingInlineStyleLocation = location
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        let caret = selectedRange()
+        if caret.length == 0, !hasMarkedText(), let hidden = hiddenSyntaxRange(at: caret.location) {
+            select(NSRange(location: NSMaxRange(hidden), length: 0))
+        }
+        keepingRepairedCaret { super.deleteForward(sender) }
+    }
+
+    /// The styles that text typed at `location` gets from its neighbours.
+    private func traitsForTyping(at location: Int) -> InlineTraits {
+        let line = StyledCharacter.characters(
+            of: attributedString(),
+            in: lineContentRange(at: location)
+        )
+        let left = line.last { $0.location < location }
+        let right = line.first { $0.location >= location }
+        let neighbour = left?.syntax == .style ? right : left
+        guard let neighbour, neighbour.syntax != .style else { return [] }
+        return neighbour.traits.intersection(.emphasis)
+    }
+
+    /// The hidden `# ` of a title when `location` is at its start or its end.
+    private func headingPrefix(at location: Int) -> NSRange? {
+        let line = lineContentRange(at: location)
+        let length = StyledCharacter.characters(of: attributedString(), in: line)
+            .prefix { $0.syntax == .heading }.count
+        guard length > 0, location - line.location <= length else { return nil }
+        return NSRange(location: line.location, length: length)
+    }
+
+    /// The hidden `*` of italic text at the start of a line is not a bullet.
+    private func followsStyleMarker(_ location: Int) -> Bool {
+        location > 0 && attributedString().attribute(
+            MarkdownStyling.hiddenSyntaxKindAttribute,
+            at: location - 1,
+            effectiveRange: nil
+        ) as? Int == HiddenSyntaxKind.style.rawValue
+    }
+
+    /// Inserts text with its own styles. Characters from `start` up to the caret get them too.
+    private func insert(
+        _ inserted: String,
+        at caret: Int,
+        traits: InlineTraits,
+        stylingFrom start: Int
+    ) {
+        let line = lineContentRange(at: caret)
+        var characters = StyledCharacter.characters(of: attributedString(), in: line)
+            .filter { $0.syntax != .style }
+        let index = characters.firstIndex { $0.location >= caret } ?? characters.count
+        for index in characters[..<index].indices where characters[index].location >= start {
+            characters[index].traits.formUnion(traits)
+        }
+        let new = inserted.utf16.map {
+            StyledCharacter(value: $0, location: caret, traits: traits, syntax: nil)
+        }
+        characters.insert(contentsOf: new, at: index)
+        let rewritten = StyledLine.writing(characters)
+        replaceLine(line, with: rewritten.source)
+        select(NSRange(
+            location: line.location + rewritten.ends[index + new.count - 1],
+            length: 0
+        ))
+        didChangeText()
     }
 
     /// Moves a caret that sits before hidden closing markers at the end of its
@@ -716,18 +1042,27 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
         var range = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
         let styles = pendingInlineStyles
         let stylesApply = range.length == 0 && range.location == pendingInlineStyleLocation
-        let space = spaceAfterStyle
+        let space = spaceAfterStyle(endingAt: range.location)
         pendingInlineStyles.removeAll()
         spaceAfterStyle = nil
         if let inserted = Self.stringValue(of: insertString),
            range.location != NSNotFound,
            NSMaxRange(range) <= attributedString().length,
            !hasMarkedText() {
+            if range.length == 0, let heading = headingPrefix(at: range.location) {
+                // Text belongs to the title. A line break moves the whole title down.
+                range.location = inserted.contains(where: \.isNewline)
+                    ? heading.location
+                    : NSMaxRange(heading)
+                select(range)
+            }
             if inserted.contains(where: \.isNewline) {
                 if range.length == 0 {
                     range.location = locationPastTrailingHiddenSyntax(range.location)
-                    setSelectedRange(range)
-                    super.insertText(insertString, replacementRange: range)
+                    select(range)
+                    keepingRepairedCaret {
+                        super.insertText(insertString, replacementRange: range)
+                    }
                     return
                 }
             } else if stylesApply, !styles.isEmpty, !inserted.isEmpty {
@@ -738,43 +1073,32 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
                     pendingInlineStyleLocation = selectedRange().location
                     return
                 }
-                let opening = styles.map(\.markers.opening).joined()
-                let closing = styles.reversed().map(\.markers.closing).joined()
-                replaceCharacters(in: range, withSourceText: opening + inserted + closing)
-                // Leave the caret before the closing markers so typing continues
-                // inside the styled text.
-                setSelectedRange(NSRange(
-                    location: range.location
-                        + (opening as NSString).length
-                        + (inserted as NSString).length,
-                    length: 0
-                ))
+                insert(
+                    inserted,
+                    at: range.location,
+                    traits: traitsForTyping(at: range.location).symmetricDifference(
+                        InlineTraits(styles.map(\.trait))
+                    ),
+                    stylingFrom: range.location
+                )
                 return
             } else if range.length == 0, !inserted.isEmpty {
                 let isSpace = inserted.allSatisfy(\.isWhitespace)
-                if let space, space.caret == range.location {
+                if let space {
                     if isSpace {
-                        super.insertText(insertString, replacementRange: range)
-                        spaceAfterStyle = (space.closing, selectedRange().location)
+                        if !keepingRepairedCaret({
+                            super.insertText(insertString, replacementRange: range)
+                        }) {
+                            spaceAfterStyle = (space.closing, selectedRange().location)
+                        }
                         return
                     }
-                    let text = attributedString().string as NSString
-                    let closing = text.substring(with: space.closing)
-                    let end = NSMaxRange(space.closing)
-                    let spaces = text.substring(
-                        with: NSRange(location: end, length: range.location - end)
+                    insert(
+                        inserted,
+                        at: range.location,
+                        traits: traitsForTyping(at: space.closing.location),
+                        stylingFrom: NSMaxRange(space.closing)
                     )
-                    replaceCharacters(
-                        in: NSRange(
-                            location: space.closing.location,
-                            length: range.location - space.closing.location
-                        ),
-                        withSourceText: spaces + inserted + closing
-                    )
-                    setSelectedRange(NSRange(
-                        location: selectedRange().location - space.closing.length,
-                        length: 0
-                    ))
                     return
                 }
                 if isSpace, let closing = MarkdownInlineStyle.allCases.lazy.compactMap({
@@ -783,8 +1107,11 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
                     // Closing markers do not work after a space.
                     let end = NSRange(location: NSMaxRange(closing), length: 0)
                     setSelectedRange(end)
-                    super.insertText(insertString, replacementRange: end)
-                    spaceAfterStyle = (closing, selectedRange().location)
+                    if !keepingRepairedCaret({
+                        super.insertText(insertString, replacementRange: end)
+                    }) {
+                        spaceAfterStyle = (closing, selectedRange().location)
+                    }
                     return
                 }
             }
@@ -793,12 +1120,15 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
               !inserted.contains(where: \.isNewline),
               range.location != NSNotFound,
               NSMaxRange(range) <= attributedString().length,
+              !followsStyleMarker(range.location),
               let conversion = automaticListLineConversion(
                 inserting: inserted,
                 replacing: range
               ) else {
             isTyping = true
-            super.insertText(insertString, replacementRange: replacementRange)
+            keepingRepairedCaret {
+                super.insertText(insertString, replacementRange: range)
+            }
             isTyping = false
             return
         }
@@ -810,15 +1140,17 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
         setSelectedRange(NSRange(location: conversion.caretLocation, length: 0))
     }
 
-    func replaceCharacters(in range: NSRange, withSourceText source: String) {
+    func replaceCharacters(
+        in range: NSRange,
+        withSourceText source: String,
+        repairsStyles: Bool = false
+    ) {
         let replacement = attributedPresentation(for: source)
         guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
+        if !repairsStyles { lastChange = nil }
         textStorage?.replaceCharacters(in: range, with: replacement)
+        select(NSRange(location: range.location + replacement.length, length: 0))
         didChangeText()
-        setSelectedRange(NSRange(
-            location: range.location + replacement.length,
-            length: 0
-        ))
     }
 
     private static func project(
@@ -1090,28 +1422,6 @@ final class CheckboxTextView: NSTextView, NSTextStorageDelegate {
             effectiveRange: nil
         ) != nil else { return nil }
         return hidden
-    }
-
-    /// Whether `source` is wrapped in `pair`, using delimiter-run lengths so
-    /// italic never mistakes `**bold**` for `*…*`.
-    private static func source(
-        _ source: String,
-        isWrappedIn pair: (opening: String, closing: String),
-        for style: MarkdownInlineStyle
-    ) -> Bool {
-        let length = (source as NSString).length
-        guard source.hasPrefix(pair.opening),
-              source.hasSuffix(pair.closing),
-              length > (pair.opening as NSString).length + (pair.closing as NSString).length
-        else { return false }
-        guard style == .bold || style == .italic, let marker = pair.opening.first else {
-            return true
-        }
-        let leading = source.prefix { $0 == marker }.count
-        let trailing = source.reversed().prefix { $0 == marker }.count
-        return style == .bold
-            ? leading >= 2 && trailing >= 2
-            : leading % 2 == 1 && trailing % 2 == 1
     }
 
     private func hiddenSyntaxRange(at characterIndex: Int) -> NSRange? {
